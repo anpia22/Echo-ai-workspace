@@ -190,7 +190,11 @@ async function main() {
   check("old single-retry helper is gone", !/withSingle503Retry|NVIDIA_503_RETRY_DELAY_MS|NVIDIA_REQUEST_TIMEOUT_MS/.test(route));
   check("per-attempt timeout comes from the wrapper", /timeout: timeoutMs/.test(route));
   check("fallback model is opt-in via ANALYZE_FALLBACK_MODEL", /ANALYZE_FALLBACK_MODEL\?\.trim\(\) \|\| null/.test(route));
-  const catchBlock = route.slice(route.indexOf("// P1.4: classify the failure"));
+  // The failure handling is shared by the ordinary and the streamed reply.
+  const describer = route.slice(route.indexOf("function describeError("), route.indexOf("function streamOutcomeResponse("));
+  const handlerCatch = route.slice(route.lastIndexOf("const failed = describeError(error);"));
+  check("the catch block uses the shared failure description", describer.length > 0 && handlerCatch.startsWith("const failed = describeError(error);"));
+  const catchBlock = describer + handlerCatch;
   check("error responses no longer echo provider message, name or status", !/error\?\.message|error\?\.name|error\?\.status|name: error|status: error/.test(catchBlock));
   check("provider detail only outside production", /NODE_ENV !== "production"/.test(catchBlock));
   check("timeout/unavailable outcome headers still reach the usage log", /AI_OUTCOME_HEADER\] = "timeout"/.test(catchBlock) && /AI_OUTCOME_HEADER\] = "unavailable"/.test(catchBlock));

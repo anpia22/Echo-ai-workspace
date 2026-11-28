@@ -1,6 +1,6 @@
 # P2.2 plan: streaming AI responses
 
-Status: **in progress** on branch `p2.2-streaming` (written and agreed 2026-11-28). Step 1 done.
+Status: **in progress** on branch `p2.2-streaming` (written and agreed 2026-11-28). Steps 1–3 done; streaming is off unless `AI_STREAMING_ENABLED=true`, and the app does not ask for it yet.
 
 ## Goal
 
@@ -66,7 +66,7 @@ Each step is a separate commit that leaves the app working.
 - Never guesses at incomplete JSON. If it cannot follow the reply, it emits nothing more and the final parse (existing `parseAiResponseContent` recovery) still runs.
 - Tests: every possible split point of sample replies, escaped quotes, braces inside strings, code fences, truncated replies.
 
-**2. Server streaming** (`/api/analyze`, opt-in)
+**2. Server streaming** (done: `src/app/lib/streaming/analyzeStream.ts` and `/api/analyze`; a caller opts in with `Accept: application/x-ndjson`)
 - Streams only when the request asks for it and `AI_STREAMING_ENABLED=true`. Otherwise today's JSON reply, so the public demo and old tabs keep working.
 - One JSON object per line:
 
@@ -83,7 +83,7 @@ Each step is a separate commit that leaves the app working.
 - Add an overall deadline and a no-data timeout; the current per-call timeout may not cover a stalled stream.
 - If the browser disconnects, cancel the model request.
 
-**3. Usage tracking**
+**3. Usage tracking** (done together with step 2; the guard itself did not need to change)
 - `guard.tracker.finish(response)` runs when the response is returned, which for a stream is before the work is done. Let it be called at the end with the final status, latency and token counts.
 - Every exit records exactly once: done, error, timeout, disconnect.
 

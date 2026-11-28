@@ -19,8 +19,16 @@ import { deduplicateActions } from "../../lib/deduplicateActions";
 import { parseGroupNodesAction, resolveGroupMemberIds } from "../../lib/groupNodesAction";
 import { parseMoveNodeAction } from "../../lib/moveNodeAction";
 import { resolveServerActor } from "../../lib/persistence/server/auth";
-import { AI_ERROR_CODE_HEADER, AI_OUTCOME_HEADER, guardAiRequest } from "../../lib/usage/aiGuard";
+import { AI_ERROR_CODE_HEADER, AI_OUTCOME_HEADER, guardAiRequest, type AiTracker } from "../../lib/usage/aiGuard";
 import { tokenHeaders } from "../../lib/usage/tokens";
+import {
+  createReplyStream,
+  openModelStream,
+  STREAM_CONTENT_TYPE,
+  STREAM_DEADLINE_MS,
+  type ModelChunk,
+  type StreamOutcome,
+} from "../../lib/streaming/analyzeStream";
 import { classifyAiError } from "../../lib/observability/aiHealth";
 import { logger } from "../../lib/observability/logger";
 import { AiCallFailed, classifyFailure, describeFailure, runWithResilience } from "../../lib/ai/resilience";
@@ -899,6 +907,221 @@ function parseAiResponseContent(
   }
 }
 
+/**
+ * Everything that happens to a complete model reply: parse (with recovery), check the shape,
+ * validate the actions and strip them for read-only questions. Shared by the streamed and the
+ * ordinary reply so both end in the same result.
+ */
+function finalizeReply(
+  content: string | null | undefined,
+  transcript: string,
+  currentCanvas: CanvasState,
+  graphContext: ReturnType<typeof buildGraphContext>
+): { body: Record<string, unknown>; errorCode?: string } {
+  const graphInsightFacts = buildGraphInsightFacts(graphContext);
+  const graphRecommendationFacts = buildGraphRecommendationFacts(graphContext, graphInsightFacts);
+  const graphInsightIntent = classifyGraphInsightIntent(transcript);
+  const unparseableReply = () => ({
+    body: {
+      message: "I couldn't reliably interpret that response. Please try again.",
+      actions: [],
+    },
+    errorCode: "unparseable_response",
+  });
+
+  if (!content) {
+    throw new Error(
+      "Empty AI response"
+    );
+  }
+
+  // Model output derives from user content: never print it in production logs.
+  if (process.env.NODE_ENV !== "production") {
+    console.log(
+      "RAW AI RESPONSE:",
+      content
+    );
+  }
+
+  const parsedResult =
+    parseAiResponseContent(
+      content
+    );
+
+  if (!parsedResult.ok) {
+    return unparseableReply();
+  }
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const parsed: any = parsedResult.value;
+
+  if (
+    parsed === null ||
+    typeof parsed !== "object" ||
+    Array.isArray(parsed)
+  ) {
+    return unparseableReply();
+  }
+
+  // ==================================================
+  // BASIC RESPONSE VALIDATION
+  // ==================================================
+
+  if (
+    typeof parsed.message !==
+    "string"
+  ) {
+    parsed.message =
+      "Echo processed your request.";
+  }
+
+  if (
+    !Array.isArray(
+      parsed.actions
+    )
+  ) {
+    parsed.actions = [];
+  }
+
+  if (
+    parsed &&
+    typeof parsed === "object"
+  ) {
+    stripPrivateReasoningFields(parsed);
+  }
+
+  // ==================================================
+  // SERVER-SIDE ACTION VALIDATION
+  // ==================================================
+
+  const validatedActions =
+    validateActions(
+      currentCanvas,
+      parsed.actions
+    );
+
+  const readOnlyInsight = isReadOnlyInsightRequest(
+    transcript
+  );
+  const insightActions = readOnlyInsight
+    ? []
+    : validatedActions;
+
+  if (
+    readOnlyInsight &&
+    validatedActions.length > 0
+  ) {
+    console.warn(
+      "Stripped canvas actions from read-only insight request"
+    );
+  }
+
+  logGraphInsight(
+    graphInsightIntent,
+    graphInsightFacts,
+    insightActions
+  );
+
+  if (isRecommendationIntent(graphInsightIntent)) {
+    logGraphRecommendation(
+      graphInsightIntent,
+      graphRecommendationFacts,
+      insightActions
+    );
+  }
+
+  logMultiStepReasoning(
+    transcript,
+    parsed.actions,
+    insightActions
+  );
+
+  if (process.env.NODE_ENV !== "production") {
+    console.log(
+      "AI ACTIONS:",
+      JSON.stringify(
+        parsed.actions,
+        null,
+        2
+      )
+    );
+
+    console.log(
+      "VALIDATED ACTIONS:",
+      JSON.stringify(
+        insightActions,
+        null,
+        2
+      )
+    );
+  }
+
+  parsed.actions =
+    insightActions;
+
+  // ==================================================
+  // RETURN
+  // ==================================================
+
+  return { body: parsed };
+}
+
+/** P1.4: classify a failure, tell the user plainly, and never leak provider details. */
+function describeError(error: unknown) {
+  const kind = error instanceof AiCallFailed ? error.kind : classifyFailure(error);
+  const cause = error instanceof AiCallFailed ? error.cause : error;
+  const failure = describeFailure(kind);
+  const errorCode = classifyAiError(cause);
+
+  if (failure.retryable) {
+    logger.warn("ai.request.failed_transient", {
+      route: "analyze",
+      kind,
+      attempts: error instanceof AiCallFailed ? error.attempts : 1,
+    });
+  } else {
+    logger.reportError(cause, { route: "analyze", errorCode });
+  }
+
+  const headers: Record<string, string> = { [AI_ERROR_CODE_HEADER]: errorCode };
+  if (kind === "timeout") headers[AI_OUTCOME_HEADER] = "timeout";
+  else if (failure.retryable) headers[AI_OUTCOME_HEADER] = "unavailable";
+  if (failure.retryAfterSeconds) headers["Retry-After"] = String(failure.retryAfterSeconds);
+
+  return {
+    status: failure.status,
+    headers,
+    body: {
+      // `error` stays a string: the app shows it as-is in its error banner.
+      error: failure.message,
+      code: failure.code,
+      retryable: failure.retryable,
+      // Provider detail is for developers only and never sent in production.
+      ...(process.env.NODE_ENV !== "production"
+        ? { detail: (cause as { message?: string } | null)?.message }
+        : {}),
+    },
+  };
+}
+
+/** What the usage log records for a stream, in the shape the guard reads. */
+function streamOutcomeResponse(outcome: StreamOutcome): Response {
+  const tokens = tokenHeaders(outcome.usage);
+  if (outcome.kind === "error") {
+    const failed = describeError(outcome.error);
+    return new Response(null, { status: failed.status, headers: { ...failed.headers, ...tokens } });
+  }
+  if (outcome.kind === "closed") {
+    // The browser left. Not a provider failure, so it is not counted as one.
+    logger.info("ai.stream.client_closed", { route: "analyze" });
+    return new Response(null, { status: 200, headers: tokens });
+  }
+  return new Response(null, {
+    status: 200,
+    headers: { ...(outcome.errorCode ? { [AI_ERROR_CODE_HEADER]: outcome.errorCode } : {}), ...tokens },
+  });
+}
+
 // ==================================================
 // POST
 // ==================================================
@@ -913,13 +1136,29 @@ export async function POST(request: Request) {
     return guard.response;
   }
 
-  const response = await handleAnalyze(request);
-  await guard.tracker.finish(response);
+  // A streamed reply is not finished when it is returned, so it records its own outcome.
+  let recordsItself = false;
+  const response = await handleAnalyze(request, () => {
+    recordsItself = true;
+    return guard.tracker;
+  });
+  if (!recordsItself) {
+    await guard.tracker.finish(response);
+  }
   return response;
 }
 
+/** P2.2: streaming is opt-in on both sides, so older tabs and other callers are unaffected. */
+function wantsStream(request: Request): boolean {
+  return (
+    process.env.AI_STREAMING_ENABLED === "true" &&
+    (request.headers.get("accept") ?? "").includes(STREAM_CONTENT_TYPE)
+  );
+}
+
 async function handleAnalyze(
-  request: Request
+  request: Request,
+  claimTracker: () => AiTracker
 ) {
   let providerUsage: unknown;
   try {
@@ -964,10 +1203,6 @@ async function handleAnalyze(
     const graphRecommendationSummary = formatGraphRecommendationFacts(
       graphRecommendationFacts
     );
-    const graphInsightIntent = classifyGraphInsightIntent(
-      typeof transcript === "string" ? transcript : ""
-    );
-
     if (
       !transcript ||
       typeof transcript !==
@@ -1059,10 +1294,7 @@ async function handleAnalyze(
 
     console.log("🚀 Sending request to NVIDIA...");
 
-    const completion =
-      await callAnalyzeModel((model, timeoutMs) => {
-        return client.chat.completions.create(
-          {
+    const requestFor = (model: string): OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming => ({
             model,
 
           messages: [
@@ -1129,12 +1361,51 @@ Keep message concise. If no canvas mutation, actions must be empty.`,
           top_p: 0.7,
           max_tokens: 900,
           reasoning_effort: "none",
+        });
+
+    // ==================================================
+    // P2.2: STREAMED REPLY (opt-in)
+    // ==================================================
+
+    if (wantsStream(request)) {
+      const opened = await callAnalyzeModel((model, timeoutMs) =>
+        openModelStream(
+          (signal) =>
+            client.chat.completions.create(
+              { ...requestFor(model), stream: true, stream_options: { include_usage: true } },
+              { timeout: timeoutMs, maxRetries: 0, signal }
+            ) as PromiseLike<AsyncIterable<ModelChunk>>,
+          timeoutMs
+        )
+      );
+      const readOnly = isReadOnlyInsightRequest(transcript);
+      const tracker = claimTracker();
+      const stream = createReplyStream(opened, {
+        deadlineAt: aiStart + STREAM_DEADLINE_MS,
+        previewActions: (actions) => (readOnly ? [] : validateActions(currentCanvas, actions)),
+        finalize: (content) => finalizeReply(content, transcript, currentCanvas, graphContext),
+        describeError: (error) => {
+          const failure = describeFailure(classifyFailure(error));
+          return { error: failure.message, code: failure.code, retryable: failure.retryable };
         },
-        {
+        record: (outcome) => tracker.finish(streamOutcomeResponse(outcome)),
+      });
+      return new Response(stream, {
+        headers: {
+          "Content-Type": `${STREAM_CONTENT_TYPE}; charset=utf-8`,
+          // no-transform and X-Accel-Buffering stop compression and proxies holding lines back.
+          "Cache-Control": "no-store, no-transform",
+          "X-Accel-Buffering": "no",
+        },
+      });
+    }
+
+    const completion =
+      await callAnalyzeModel((model, timeoutMs) => {
+        return client.chat.completions.create(requestFor(model), {
           timeout: timeoutMs,
           maxRetries: 0,
-        }
-        );
+        });
       });
 
     console.log(
@@ -1149,159 +1420,19 @@ Keep message concise. If no canvas mutation, actions must be empty.`,
 
     providerUsage = completion.usage;
 
-    const content =
-      completion.choices[0]?.message
-        ?.content;
-
-    if (!content) {
-      throw new Error(
-        "Empty AI response"
-      );
-    }
-
-    // Model output derives from user content: never print it in production logs.
-    if (process.env.NODE_ENV !== "production") {
-      console.log(
-        "RAW AI RESPONSE:",
-        content
-      );
-    }
-
-    const parsedResult =
-      parseAiResponseContent(
-        content
-      );
-
-    if (!parsedResult.ok) {
-      return NextResponse.json(
-        {
-          message:
-            "I couldn't reliably interpret that response. Please try again.",
-          actions: [],
-        },
-        { headers: { [AI_ERROR_CODE_HEADER]: "unparseable_response", ...tokenHeaders(providerUsage) } }
-      );
-    }
-
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const parsed: any = parsedResult.value;
-
-    if (
-      parsed === null ||
-      typeof parsed !== "object" ||
-      Array.isArray(parsed)
-    ) {
-      return NextResponse.json(
-        {
-          message:
-            "I couldn't reliably interpret that response. Please try again.",
-          actions: [],
-        },
-        { headers: { [AI_ERROR_CODE_HEADER]: "unparseable_response", ...tokenHeaders(providerUsage) } }
-      );
-    }
-
-    // ==================================================
-    // BASIC RESPONSE VALIDATION
-    // ==================================================
-
-    if (
-      typeof parsed.message !==
-      "string"
-    ) {
-      parsed.message =
-        "Echo processed your request.";
-    }
-
-    if (
-      !Array.isArray(
-        parsed.actions
-      )
-    ) {
-      parsed.actions = [];
-    }
-
-    if (
-      parsed &&
-      typeof parsed === "object"
-    ) {
-      stripPrivateReasoningFields(parsed);
-    }
-
-    // ==================================================
-    // SERVER-SIDE ACTION VALIDATION
-    // ==================================================
-
-    const validatedActions =
-      validateActions(
-        currentCanvas,
-        parsed.actions
-      );
-
-    const readOnlyInsight = isReadOnlyInsightRequest(
-      transcript
-    );
-    const insightActions = readOnlyInsight
-      ? []
-      : validatedActions;
-
-    if (
-      readOnlyInsight &&
-      validatedActions.length > 0
-    ) {
-      console.warn(
-        "Stripped canvas actions from read-only insight request"
-      );
-    }
-
-    logGraphInsight(
-      graphInsightIntent,
-      graphInsightFacts,
-      insightActions
-    );
-
-    if (isRecommendationIntent(graphInsightIntent)) {
-      logGraphRecommendation(
-        graphInsightIntent,
-        graphRecommendationFacts,
-        insightActions
-      );
-    }
-
-    logMultiStepReasoning(
+    const result = finalizeReply(
+      completion.choices[0]?.message?.content,
       transcript,
-      parsed.actions,
-      insightActions
+      currentCanvas,
+      graphContext
     );
 
-    if (process.env.NODE_ENV !== "production") {
-      console.log(
-        "AI ACTIONS:",
-        JSON.stringify(
-          parsed.actions,
-          null,
-          2
-        )
-      );
-
-      console.log(
-        "VALIDATED ACTIONS:",
-        JSON.stringify(
-          insightActions,
-          null,
-          2
-        )
-      );
-    }
-
-    parsed.actions =
-      insightActions;
-
-    // ==================================================
-    // RETURN
-    // ==================================================
-
-    return NextResponse.json(parsed, { headers: tokenHeaders(providerUsage) });
+    return NextResponse.json(result.body, {
+      headers: {
+        ...(result.errorCode ? { [AI_ERROR_CODE_HEADER]: result.errorCode } : {}),
+        ...tokenHeaders(providerUsage),
+      },
+    });
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
   } catch (error: any) {
     if (error instanceof PersistenceError) {
@@ -1311,42 +1442,10 @@ Keep message concise. If no canvas mutation, actions must be empty.`,
       );
     }
 
-    // P1.4: classify the failure, tell the user plainly, and never leak provider details.
-    const kind = error instanceof AiCallFailed ? error.kind : classifyFailure(error);
-    const cause = error instanceof AiCallFailed ? error.cause : error;
-    const failure = describeFailure(kind);
-    const errorCode = classifyAiError(cause);
-
-    if (failure.retryable) {
-      logger.warn("ai.request.failed_transient", {
-        route: "analyze",
-        kind,
-        attempts: error instanceof AiCallFailed ? error.attempts : 1,
-      });
-    } else {
-      logger.reportError(cause, { route: "analyze", errorCode });
-    }
-
-    const headers: Record<string, string> = {
-      [AI_ERROR_CODE_HEADER]: errorCode,
-      ...tokenHeaders(providerUsage),
-    };
-    if (kind === "timeout") headers[AI_OUTCOME_HEADER] = "timeout";
-    else if (failure.retryable) headers[AI_OUTCOME_HEADER] = "unavailable";
-    if (failure.retryAfterSeconds) headers["Retry-After"] = String(failure.retryAfterSeconds);
-
-    return NextResponse.json(
-      {
-        // `error` stays a string: the app shows it as-is in its error banner.
-        error: failure.message,
-        code: failure.code,
-        retryable: failure.retryable,
-        // Provider detail is for developers only and never sent in production.
-        ...(process.env.NODE_ENV !== "production"
-          ? { detail: (cause as { message?: string } | null)?.message }
-          : {}),
-      },
-      { status: failure.status, headers }
-    );
+    const failed = describeError(error);
+    return NextResponse.json(failed.body, {
+      status: failed.status,
+      headers: { ...failed.headers, ...tokenHeaders(providerUsage) },
+    });
   }
 }
