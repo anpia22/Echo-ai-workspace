@@ -79,6 +79,7 @@ describe.skipIf(!BASE)("smoke: production build", () => {
       ["POST", "/api/invites/accept"],
       ["GET", "/api/webrtc/ice"],
       ["GET", `/api/workspace/${WS}/canvas`],
+      ["POST", `/api/workspace/${WS}/memory/ask`],
       ["GET", `/api/workspace/${WS}/share`],
       ["POST", `/api/workspace/${WS}/share`],
       ["DELETE", `/api/workspace/${WS}/share/${WS}`],

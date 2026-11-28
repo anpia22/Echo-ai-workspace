@@ -72,7 +72,8 @@ check("queued changes in the browser are mentioned", /waiting to be saved while 
 check("public links stop working when expired or turned off", /Public links stop working as soon as they expire or are turned off/i.test(privacy));
 const terms = read("src/app/(marketing)/terms/page.tsx");
 check("the terms say workspaces are private to members and explain public links", /Workspaces are private to their members/i.test(terms) && /public link, anyone who has it can read/i.test(terms));
-check("both policies carry a current date", /UPDATED = "November 11, 2026"/.test(read("src/app/(marketing)/privacy/page.tsx")) && /UPDATED = "November 11, 2026"/.test(terms));
+check("both policies carry a current date", /UPDATED = "November 28, 2026"/.test(read("src/app/(marketing)/privacy/page.tsx")) && /UPDATED = "November 11, 2026"/.test(terms));
+check("the privacy policy discloses workspace search", /sends their text to NVIDIA to make them searchable/.test(read("src/app/(marketing)/privacy/page.tsx").replace(/\s+/g, " ")));
 
 console.log("the new features are described");
 const geo = read("src/lib/geo.ts");

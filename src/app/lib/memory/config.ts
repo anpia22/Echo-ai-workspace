@@ -7,6 +7,8 @@ export const MEMORY_EMBEDDING_MODEL = "nvidia/nemotron-3.5-embed-1b";
 export const MEMORY_EMBEDDING_DIMENSIONS = 1024;
 export const MEMORY_EMBEDDINGS_URL = "https://integrate.api.nvidia.com/v1/embeddings";
 
+/** Longest question the ask endpoint accepts. */
+export const MAX_QUESTION_CHARS = 500;
 /** Texts sent to the embedding API in one request. */
 export const MEMORY_BATCH_SIZE = 16;
 /** Most sources one save may index (a larger batch is cut; the backfill handles the rest). */

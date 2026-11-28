@@ -25,6 +25,8 @@ export const RUN: string[] = [
   "test_p2_1_memory_indexing.ts",
   "test_p2_1_memory_backfill.ts",
   "test_p2_1_room_conversation_scope.ts",
+  "test_p2_1_memory_ask.ts",
+  "test_p2_1_memory_ask_ui.ts",
   "test_p1_2_canvas_rebase.ts",
   "test_p1_3_integration.ts",
   "test_p1_3_outbox.ts",

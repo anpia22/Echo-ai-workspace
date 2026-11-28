@@ -15,7 +15,7 @@ export const metadata: Metadata = withSeo("/privacy", {
   },
 });
 
-const UPDATED = "November 11, 2026";
+const UPDATED = "November 28, 2026";
 
 export default function PrivacyPage() {
   return (
@@ -116,6 +116,13 @@ export default function PrivacyPage() {
             Send the relevant conversation, canvas context, and transcript
             excerpts to the AI model so Echo can reply and suggest canvas
             changes.
+          </li>
+          <li>
+            Make your workspace searchable. When you save canvas items or
+            messages, Echo sends their text to NVIDIA to make them searchable
+            and stores a search copy for your workspace. When you ask a
+            question, the question and the closest matching items are sent to
+            NVIDIA to write the answer.
           </li>
           <li>Remember your light or dark theme on this browser.</li>
         </ul>

@@ -47,6 +47,7 @@ import type {
 import { MeetingDock } from "../components/meeting";
 import { OnboardingGuard } from "../components/auth/OnboardingGuard";
 import { UserNav } from "../components/auth/UserNav";
+import { AskDialog } from "../components/memory/AskDialog";
 import {
   buildGraphContext,
   logGraphContext,
@@ -2647,6 +2648,19 @@ function Home() {
               canvasStatus={persistenceStatus} 
               conversationStatus={conversationPersistenceStatus} 
             />
+
+            {workspaceHydration.workspaceId && (
+              <AskDialog
+                key={workspaceHydration.workspaceId}
+                workspaceId={workspaceHydration.workspaceId}
+                openableIds={new Set(conversations.map((c) => c.id))}
+                onOpenConversation={(id) => {
+                  const target = conversations.find((c) => c.id === id);
+                  if (target && id !== conversationId) switchConversation(target);
+                  setIsConversationOpen(true);
+                }}
+              />
+            )}
 
             <div className="echo-header-room relative z-30 shrink-0">
               <RoomControls
