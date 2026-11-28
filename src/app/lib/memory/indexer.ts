@@ -34,6 +34,24 @@ function key(type: string, id: string): string {
   return `${type}:${id}`;
 }
 
+/** The sources that are not stored yet, or are stored with different text. Read only. */
+export async function findChangedSources(
+  client: SupabaseClient,
+  workspaceId: string,
+  sources: MemorySource[]
+): Promise<MemorySource[]> {
+  if (sources.length === 0) return [];
+  const existing = await client
+    .from("memory_chunks")
+    .select("source_type, source_id, content_hash")
+    .eq("workspace_id", workspaceId)
+    .in("source_id", sources.map((s) => s.id));
+  if (existing.error) throw new Error(`memory read failed: ${existing.error.message}`);
+  const stored = new Map<string, string>();
+  for (const row of existing.data ?? []) stored.set(key(row.source_type as string, row.source_id as string), row.content_hash as string);
+  return sources.filter((s) => stored.get(key(s.type, s.id)) !== hashText(s.text));
+}
+
 export async function indexMemorySources(
   client: SupabaseClient,
   workspaceId: string,
@@ -53,16 +71,7 @@ export async function indexMemorySources(
   if (list.length === 0) return stats;
 
   // 1. Which of these are already stored with the same text?
-  const existing = await client
-    .from("memory_chunks")
-    .select("source_type, source_id, content_hash")
-    .eq("workspace_id", workspaceId)
-    .in("source_id", list.map((s) => s.id));
-  if (existing.error) throw new Error(`memory read failed: ${existing.error.message}`);
-  const stored = new Map<string, string>();
-  for (const row of existing.data ?? []) stored.set(key(row.source_type as string, row.source_id as string), row.content_hash as string);
-
-  const changed = list.filter((s) => stored.get(key(s.type, s.id)) !== hashText(s.text));
+  const changed = await findChangedSources(client, workspaceId, list);
   stats.unchanged = list.length - changed.length;
   if (changed.length === 0) return stats;
 
