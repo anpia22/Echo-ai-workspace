@@ -1,6 +1,6 @@
 # P2.2 plan: streaming AI responses
 
-Status: **in progress** on branch `p2.2-streaming` (written and agreed 2026-11-28). Steps 1–3 done; streaming is off unless `AI_STREAMING_ENABLED=true`, and the app does not ask for it yet.
+Status: **in progress** on branch `p2.2-streaming` (written and agreed 2026-11-28). Steps 1–4 done (step 4 not yet seen in a browser); streaming is off unless `AI_STREAMING_ENABLED=true`.
 
 ## Goal
 
@@ -87,7 +87,7 @@ Each step is a separate commit that leaves the app working.
 - `guard.tracker.finish(response)` runs when the response is returned, which for a stream is before the work is done. Let it be called at the end with the final status, latency and token counts.
 - Every exit records exactly once: done, error, timeout, disconnect.
 
-**4. Browser**
+**4. Browser** (done: `analyzeClient.ts`, `preview.ts`, a display-only `preview` prop on `EchoCanvas`; new nodes and connections are previewed, other changes appear when applied)
 - Reader in a separate client module; `page.tsx` only wires it in.
 - Previews live in their own state. They are never put in `canvasRef`, so they cannot be saved, broadcast, recorded for undo or sent to a peer syncing in.
 - On `done`: clear previews, then run the existing apply path.
@@ -112,6 +112,7 @@ Each step is a separate commit that leaves the app working.
 | Phase 14 (`/api/analyze`) | Reply handling only. Context assembly and prompt budgeting stay untouched. |
 | Phase 10 (collaboration) | One new indicator message (step 5). |
 | Phase 8 (action engine) | No change. |
+| Canvas view (`EchoCanvas`) | One optional display-only `preview` prop (step 4). |
 
 ## Risks
 

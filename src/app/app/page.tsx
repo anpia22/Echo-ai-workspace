@@ -48,6 +48,8 @@ import { MeetingDock } from "../components/meeting";
 import { OnboardingGuard } from "../components/auth/OnboardingGuard";
 import { UserNav } from "../components/auth/UserNav";
 import { AskDialog } from "../components/memory/AskDialog";
+import { requestAnalyze } from "../lib/streaming/analyzeClient";
+import { buildPreview, type CanvasPreview } from "../lib/streaming/preview";
 import {
   buildGraphContext,
   logGraphContext,
@@ -152,6 +154,8 @@ type Conversation = {
 };
 
 const STORAGE_KEY = "echo-conversations";
+
+type StreamingReply = { conversationId: string; message: string; preview: CanvasPreview | null };
 
 function emptyCanvas(): CanvasState {
   return {
@@ -920,6 +924,10 @@ function Home() {
   // P0.2: while this is in the future the composer stays quiet instead of firing another request
   // the server will reject. Cleared by a timer when the window opens again.
   const rateLimitedUntilRef = useRef(0);
+
+  // P2.2: the reply while it is still arriving. Shown only; never saved or shared.
+  const [streaming, setStreaming] = useState<StreamingReply | null>(null);
+  const analyzeAbortRef = useRef<AbortController | null>(null);
 
   // P1.4: the message whose AI request failed in a retryable way, so Retry re-asks the AI
   // without adding the user's message to the conversation a second time.
@@ -2186,6 +2194,8 @@ function Home() {
     }
 
     analyzeInFlightRef.current = true;
+    const abortController = new AbortController();
+    analyzeAbortRef.current = abortController;
 
     const userMessage = failed ? failed.message.content : transcript.trim();
 
@@ -2272,36 +2282,50 @@ function Home() {
       );
       logGraphContext(graphContext);
 
-      const response = await fetch(
-        "/api/analyze",
+      // P2.2: a streamed reply shows as it arrives; an ordinary one behaves as before.
+      const actionsSoFar: Array<Record<string, unknown>> = [];
+      const stillCurrent = () =>
+        !abortController.signal.aborted &&
+        requestConversationId === activeConversationIdRef.current &&
+        requestGen === canvasRequestGenerationRef.current;
+      const progress = (update: (current: StreamingReply) => StreamingReply) => {
+        if (!stillCurrent()) return;
+        setStreaming((current) =>
+          update(current ?? { conversationId: requestConversationId, message: "", preview: null })
+        );
+      };
+
+      const response = await requestAnalyze(
         {
-          method: "POST",
+          transcript: userMessage,
 
-          headers: {
-            "Content-Type":
-              "application/json",
+          workspaceId: requestWorkspaceId,
+          meetingId: activeMeetingIdRef.current || undefined,
+
+          conversationHistory: (failed
+            ? messages
+            : [...messages, newUserMessage]
+          )
+            .slice(-4)
+            .map((message) => ({
+              role: message.role,
+              content: message.content,
+            })),
+
+          currentCanvas: canvas,
+          graphContext,
+        },
+        {
+          onMessage: (message) => progress((current) => ({ ...current, message })),
+          onAction: (action) => {
+            actionsSoFar.push(action);
+            progress((current) => ({
+              ...current,
+              preview: buildPreview(canvasRef.current, actionsSoFar, current.preview),
+            }));
           },
-
-          body: JSON.stringify({
-            transcript: userMessage,
-
-            workspaceId: requestWorkspaceId,
-            meetingId: activeMeetingIdRef.current || undefined,
-
-            conversationHistory: (failed
-              ? messages
-              : [...messages, newUserMessage]
-            )
-              .slice(-4)
-              .map((message) => ({
-                role: message.role,
-                content: message.content,
-              })),
-
-            currentCanvas: canvas,
-            graphContext,
-          }),
-        }
+        },
+        { signal: abortController.signal }
       );
 
       console.log(
@@ -2312,11 +2336,13 @@ function Home() {
 
       const responseReceivedAt = performance.now();
 
-      const data =
-        await response.json();
+      const data = response.data;
 
       const responseJsonMs =
         performance.now() - responseReceivedAt;
+
+      // The finished reply replaces its preview.
+      setStreaming(null);
 
       if (!response.ok) {
         console.error("❌ ANALYZE ERROR:", data);
@@ -2509,6 +2535,8 @@ function Home() {
         setTranscript("");
       }
     } catch (error) {
+      // Cancelled because the conversation was left: that is not a failure.
+      if (abortController.signal.aborted) return;
       console.error(error);
       lastFailedRef.current = {
         message: newUserMessage,
@@ -2521,6 +2549,8 @@ function Home() {
         retryable: true,
       });
     } finally {
+      analyzeAbortRef.current = null;
+      setStreaming(null);
       analyzeInFlightRef.current = false;
       clearSlowResponseTimer();
 
@@ -2530,6 +2560,13 @@ function Home() {
       }
     }
   };
+
+  // A reply for a conversation that is no longer open would be discarded: stop waiting for it.
+  useEffect(() => () => {
+    analyzeAbortRef.current?.abort();
+  }, [conversationId]);
+
+  const visibleReply = streaming && streaming.conversationId === conversationId ? streaming : null;
 
   const sortedConversations = [...conversations].sort(
     (left, right) => {
@@ -2972,6 +3009,7 @@ function Home() {
               <EchoCanvas
                 roomId={roomId}
                 canvas={canvas}
+                preview={visibleReply?.preview ?? undefined}
                 readOnly={isViewOnly}
                 onNodePositionChange={
                   updateNodePosition
@@ -3341,7 +3379,9 @@ function Home() {
                     className="flex justify-start"
                   >
                     <div className="max-w-[85%] rounded-2xl rounded-bl-md border border-zinc-200 bg-zinc-50 text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900 px-4 py-3 text-sm dark:text-zinc-400">
-                      {slowThinking
+                      {visibleReply?.message ? (
+                        <div className="whitespace-pre-wrap leading-relaxed">{visibleReply.message}</div>
+                      ) : slowThinking
                         ? "Echo is still thinking…"
                         : "Echo is thinking..."}
                     </div>

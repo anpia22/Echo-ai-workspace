@@ -102,6 +102,8 @@ export type EchoCanvasProps = {
   roomId?: string | null;
   /** View-only: nodes cannot be dragged (viewers, and the public share page). */
   readOnly?: boolean;
+  /** P2.2: items from a reply still arriving. Drawn faded; never part of the canvas itself. */
+  preview?: { nodes: CanvasNode[]; edges: CanvasEdge[] };
 };
 
 type EchoNodeData = {
@@ -378,6 +380,29 @@ function EchoGroup({ data }: NodeProps<Node<EchoGroupData>>) {
   );
 }
 
+/** One drawn node per preview item, so an unchanged item keeps its measured size. */
+const previewNodeCache = new WeakMap<CanvasNode, Node<EchoNodeData>>();
+
+function previewNode(node: CanvasNode): Node<EchoNodeData> {
+  let drawn = previewNodeCache.get(node);
+  if (!drawn) {
+    drawn = {
+      id: node.id,
+      type: "echo",
+      position: node.position,
+      zIndex: 1,
+      draggable: false,
+      selectable: false,
+      initialWidth: NODE_WIDTH,
+      initialHeight: 120,
+      style: { opacity: 0.55 },
+      data: { kind: "node", nodeType: node.nodeType, title: node.title, description: node.description },
+    };
+    previewNodeCache.set(node, drawn);
+  }
+  return drawn;
+}
+
 const nodeTypes = {
   echo: EchoNode,
   echoGroup: EchoGroup,
@@ -423,6 +448,7 @@ function EchoCanvasInner({
   isLeader,
   roomId,
   readOnly = false,
+  preview,
 }: EchoCanvasProps) {
   const { resolvedTheme } = useTheme();
   const isLight = resolvedTheme === "light";
@@ -858,6 +884,25 @@ function EchoCanvasInner({
     );
   }, [generatedEdges, nodes, setEdges]);
 
+  const previewNodes = useMemo(() => (preview?.nodes ?? []).map(previewNode), [preview]);
+
+  const previewEdges: Edge[] = useMemo(() => {
+    if (!preview) return [];
+    const byId = new Map([...canvas.nodes, ...preview.nodes].map((node) => [node.id, node]));
+    return preview.edges
+      .filter((edge) => byId.has(edge.sourceId) && byId.has(edge.targetId))
+      .map((edge) => ({
+        id: edge.id,
+        source: edge.sourceId,
+        target: edge.targetId,
+        ...pickHandles(byId.get(edge.sourceId)?.position, byId.get(edge.targetId)?.position),
+        type: "smoothstep",
+        label: edge.relationship?.toLowerCase().trim() || "related to",
+        selectable: false,
+        style: { stroke: "#94a3b8", strokeWidth: 1.5, strokeDasharray: "6 4", opacity: 0.7 },
+      }));
+  }, [preview, canvas.nodes]);
+
   const handleNodesChange = useCallback(
     (changes: NodeChange<Node<EchoNodeData | EchoGroupData>>[]) => {
       if (readOnly) {
@@ -906,8 +951,8 @@ function EchoCanvasInner({
       onPointerMove={handlePointerMove}
     >
       <ReactFlow
-        nodes={nodes}
-        edges={edges}
+        nodes={[...nodes, ...previewNodes]}
+        edges={[...edges, ...previewEdges]}
         nodeTypes={nodeTypes}
         onNodesChange={handleNodesChange}
         onEdgesChange={onEdgesChange}
