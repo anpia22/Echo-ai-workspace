@@ -48,6 +48,7 @@ import { MeetingDock } from "../components/meeting";
 import { OnboardingGuard } from "../components/auth/OnboardingGuard";
 import { UserNav } from "../components/auth/UserNav";
 import { AskDialog } from "../components/memory/AskDialog";
+import { describeAiActivity } from "../lib/collaboration/aiActivity";
 import { requestAnalyze } from "../lib/streaming/analyzeClient";
 import { buildPreview, type CanvasPreview } from "../lib/streaming/preview";
 import {
@@ -2196,6 +2197,8 @@ function Home() {
     analyzeInFlightRef.current = true;
     const abortController = new AbortController();
     analyzeAbortRef.current = abortController;
+    // P2.2: let others on this conversation know a change may be coming.
+    roomConnection.broadcastAiActivity(requestConversationId, true);
 
     const userMessage = failed ? failed.message.content : transcript.trim();
 
@@ -2549,6 +2552,7 @@ function Home() {
         retryable: true,
       });
     } finally {
+      roomConnection.broadcastAiActivity(requestConversationId, false);
       analyzeAbortRef.current = null;
       setStreaming(null);
       analyzeInFlightRef.current = false;
@@ -2567,6 +2571,7 @@ function Home() {
   }, [conversationId]);
 
   const visibleReply = streaming && streaming.conversationId === conversationId ? streaming : null;
+  const othersAiNotice = describeAiActivity(roomConnection.aiActivity, conversationId, roomConnection.participants);
 
   const sortedConversations = [...conversations].sort(
     (left, right) => {
@@ -3027,6 +3032,17 @@ function Home() {
                 }
                 onManualViewportChange={handleManualViewportChange}
               />
+
+              {othersAiNotice && (
+                <div
+                  role="status"
+                  data-testid="collaborator-ai-status"
+                  className="pointer-events-none absolute left-1/2 top-16 z-20 flex max-w-[90%] -translate-x-1/2 items-center gap-1.5 rounded-xl border border-amber-300/70 bg-amber-50/95 px-3 py-1 text-xs font-medium text-amber-800 shadow-md dark:border-amber-500/40 dark:bg-amber-950/90 dark:text-amber-300"
+                >
+                  <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-amber-400" />
+                  <span className="truncate">{othersAiNotice}</span>
+                </div>
+              )}
 
               {/* P1.7: undo / redo (hidden for viewers, who cannot change the canvas) */}
               {!isViewOnly && (

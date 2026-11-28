@@ -1,6 +1,6 @@
 # P2.2 plan: streaming AI responses
 
-Status: **in progress** on branch `p2.2-streaming` (written and agreed 2026-11-28). Steps 1–4 done (step 4 not yet seen in a browser); streaming is off unless `AI_STREAMING_ENABLED=true`.
+Status: **in progress** on branch `p2.2-streaming` (written and agreed 2026-11-28). Steps 1–5 done (steps 4 and 5 not yet seen in a browser); streaming is off unless `AI_STREAMING_ENABLED=true`.
 
 ## Goal
 
@@ -94,7 +94,7 @@ Each step is a separate commit that leaves the app working.
 - On error, conversation switch or leaving the page: abort and clear previews. Keep the existing Retry and limit-reached states.
 - If streaming fails to start, show the usual error. Do not silently resend, because that spends quota twice.
 
-**5. "AI is working" for collaborators**
+**5. "AI is working" for collaborators** (done: `lib/collaboration/aiActivity.ts`; someone who joins mid-request does not see it)
 - A room message scoped to the conversation (same labelling as `conversationScope.ts`): started, finished.
 - Expires on its own after the deadline, so a closed tab never leaves it stuck.
 - Collaborators see the indicator only, not the previews.

@@ -17,6 +17,13 @@ import {
 } from "./canvasSnapshot";
 import { isForOpenConversation, labelWithConversation } from "./conversationScope";
 import {
+  AI_ACTIVITY_EVENT,
+  applyAiActivity,
+  parseAiActivity,
+  pruneAiActivity,
+  type AiActivity,
+} from "./aiActivity";
+import {
   NODE_DELETED_EVENT,
   NODE_MOVED_EVENT,
   NODE_UPSERT_EVENT,
@@ -101,6 +108,8 @@ export type RoomConnection = {
   remoteCursors: RemoteCursor[];
   followingUserId: string | null;
   followerUserIds: Set<string>;
+  /** Other people whose AI request is running. */
+  aiActivity: AiActivity[];
 };
 
 export type RoomChannelSyncHandlers = {
@@ -150,7 +159,12 @@ export type RoomMeetingBroadcast = {
   ) => void;
 };
 
+export type RoomAiBroadcast = {
+  broadcastAiActivity: (conversationId: string, working: boolean) => void;
+};
+
 export type RoomBroadcast = RoomNodeBroadcast &
+  RoomAiBroadcast &
   RoomEdgeBroadcast &
   RoomGroupBroadcast &
   RoomCursorBroadcast &
@@ -175,6 +189,7 @@ const IDLE_CONNECTION: RoomConnection = {
   remoteCursors: [],
   followingUserId: null,
   followerUserIds: new Set(),
+  aiActivity: [],
 };
 
 const REQUEST_SYNC_EVENT = "REQUEST_SYNC";
@@ -259,6 +274,7 @@ const NOOP_BROADCAST: RoomBroadcast = {
   unfollowUser: () => {},
   publishViewportUpdate: () => {},
   broadcastMeetingSignal: () => {},
+  broadcastAiActivity: () => {},
 };
 
 export type RoomChannelOptions = {
@@ -315,6 +331,19 @@ export function useRoomChannel(
   const lastAcceptedViewportTimestampRef = useRef<number>(0);
   const latestRemoteViewportRef = useRef<ViewportState | null>(null);
 
+  const [aiActivity, setAiActivity] = useState<AiActivity[]>([]);
+
+  // Wake up when the next entry expires.
+  useEffect(() => {
+    if (aiActivity.length === 0) return;
+    const nextExpiry = Math.min(...aiActivity.map((a) => a.expiresAt));
+    const timer = setTimeout(
+      () => setAiActivity((current) => pruneAiActivity(current, Date.now())),
+      Math.max(0, nextExpiry - Date.now()) + 50
+    );
+    return () => clearTimeout(timer);
+  }, [aiActivity]);
+
   const currentParticipant = roomId ? getOrCreateParticipant() : null;
 
   const remoteCursors = useMemo(
@@ -368,6 +397,7 @@ export function useRoomChannel(
     setRemoteCursorsMap(new Map());
     setFollowingUserId(null);
     setFollowerUserIds(new Set());
+    setAiActivity([]);
   }
 
   useEffect(() => {
@@ -587,6 +617,14 @@ export function useRoomChannel(
     channel.on("broadcast", { event: GROUP_UPSERT_EVENT }, handleGroupEvent);
     channel.on("broadcast", { event: GROUP_DELETED_EVENT }, handleGroupEvent);
 
+    // P2.2: kept for every conversation; the app shows the entries for the open one.
+    channel.on("broadcast", { event: AI_ACTIVITY_EVENT }, ({ payload }) => {
+      if (cancelled) return;
+      const event = parseAiActivity(payload);
+      if (!event || event.roomId !== roomId || event.senderId === participant.userId) return;
+      setAiActivity((current) => applyAiActivity(current, event, Date.now()));
+    });
+
     // Presence listeners
     const handlePresenceChange = () => {
       if (cancelled) {
@@ -601,6 +639,7 @@ export function useRoomChannel(
 
       // Prune cursors for participants who left
       const activeIds = new Set(nextParticipants.map((p) => p.userId));
+      setAiActivity((current) => pruneAiActivity(current, Date.now(), activeIds));
       setRemoteCursorsMap((currentMap) =>
         pruneDisconnectedCursors(currentMap, activeIds)
       );
@@ -821,6 +860,7 @@ export function useRoomChannel(
       followerUserIdsRef.current = new Set();
       lastAcceptedViewportTimestampRef.current = 0;
       latestRemoteViewportRef.current = null;
+      setAiActivity([]);
       setSubscription({
         roomId,
         state: "disconnected",
@@ -903,6 +943,7 @@ export function useRoomChannel(
         followerUserIdsRef.current = new Set();
         lastAcceptedViewportTimestampRef.current = 0;
         latestRemoteViewportRef.current = null;
+        setAiActivity([]);
 
         if (syncWaitTimer !== null) {
           clearTimeout(syncWaitTimer);
@@ -1279,6 +1320,25 @@ export function useRoomChannel(
     []
   );
 
+  const broadcastAiActivity = useCallback((conversationId: string, working: boolean) => {
+    const channel = channelRef.current;
+    const meta = publishContextRef.current;
+
+    if (!channel || !meta || !subscribedRef.current || !conversationId) return;
+
+    void channel.send({
+      type: "broadcast",
+      event: AI_ACTIVITY_EVENT,
+      payload: {
+        type: AI_ACTIVITY_EVENT,
+        roomId: meta.roomId,
+        senderId: meta.senderId,
+        conversationId,
+        working,
+      },
+    });
+  }, []);
+
   if (!roomId) {
     return {
       ...IDLE_CONNECTION,
@@ -1302,6 +1362,7 @@ export function useRoomChannel(
       remoteCursors: [],
       followingUserId: null,
       followerUserIds: new Set(),
+      aiActivity: [],
       ...NOOP_BROADCAST,
     };
   }
@@ -1329,6 +1390,8 @@ export function useRoomChannel(
       unfollowUser,
       publishViewportUpdate,
       broadcastMeetingSignal,
+      broadcastAiActivity,
+      aiActivity,
     };
   }
 
@@ -1354,5 +1417,7 @@ export function useRoomChannel(
     unfollowUser,
     publishViewportUpdate,
     broadcastMeetingSignal,
+    broadcastAiActivity,
+    aiActivity,
   };
 }

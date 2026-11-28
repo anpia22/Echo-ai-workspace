@@ -103,7 +103,7 @@ async function main() {
   check("the app uses the streaming client", /await requestAnalyze\(/.test(page) && !/fetch\(\s*"\/api\/analyze"/.test(page));
   check("leaving the conversation cancels the request", /analyzeAbortRef\.current\?\.abort\(\);\n\s*\}, \[conversationId\]\);/.test(page));
   check("a cancelled request shows no error", /catch \(error\) \{\n[^\n]*\n\s*if \(abortController\.signal\.aborted\) return;/.test(page));
-  check("previews are cleared however the request ends", /finally \{\n\s*analyzeAbortRef\.current = null;\n\s*setStreaming\(null\);/.test(page));
+  check("previews are cleared however the request ends", /finally \{[^}]{0,200}analyzeAbortRef\.current = null;\s*setStreaming\(null\);/.test(page));
   check("previews never reach the real canvas, saves or the room", !/(setCanvas|canvasRef\.current =|enqueueConversationCanvasSave|persistCanvas|publishLocal\w+)\([^)]*(streaming|preview)/i.test(page));
   const canvasView = read("src/app/components/EchoCanvas.tsx");
   check("the canvas draws previews outside its own node state", /nodes=\{\[\.\.\.nodes, \.\.\.previewNodes\]\}/.test(canvasView) && /draggable: false,\n\s*selectable: false,/.test(canvasView));

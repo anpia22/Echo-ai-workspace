@@ -30,6 +30,7 @@ export const RUN: string[] = [
   "test_p2_2_reply_reader.ts",
   "test_p2_2_analyze_stream.ts",
   "test_p2_2_browser_stream.ts",
+  "test_p2_2_ai_activity.ts",
   "test_p1_2_canvas_rebase.ts",
   "test_p1_3_integration.ts",
   "test_p1_3_outbox.ts",
