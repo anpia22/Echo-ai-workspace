@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Background,
   Handle,
@@ -170,12 +170,19 @@ export default function LiveDemo() {
   const [prompt, setPrompt] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [limit, setLimit] = useState<{ message: string; until: number } | null>(null);
   const [graph, setGraph] = useState<{ nodes: DemoNode[]; edges: DemoEdge[] } | null>(null);
+
+  useEffect(() => {
+    if (!limit) return;
+    const timer = window.setTimeout(() => setLimit(null), Math.max(0, limit.until - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [limit]);
 
   const flow = useMemo(() => (graph ? layout(graph.nodes, graph.edges) : null), [graph]);
 
   async function run() {
-    if (loading) return;
+    if (loading || (limit && Date.now() < limit.until)) return;
     setLoading(true);
     setError(null);
     try {
@@ -185,7 +192,17 @@ export default function LiveDemo() {
         body: JSON.stringify({ prompt }),
       });
       const data = await res.json();
+      if (res.status === 429 && data?.code === "RATE_LIMITED") {
+        const seconds = Number(data.retryAfterSeconds);
+        const waitMs = (Number.isFinite(seconds) && seconds > 0 ? seconds : 60) * 1000;
+        setLimit({
+          message: typeof data.error === "string" ? data.error : "You've reached the demo limit. Try again later.",
+          until: Date.now() + waitMs,
+        });
+        return;
+      }
       if (!res.ok) throw new Error(data.error || "Something went wrong.");
+      setLimit(null);
       setGraph(data);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Something went wrong.");
@@ -240,7 +257,7 @@ export default function LiveDemo() {
         <button
           type="button"
           onClick={run}
-          disabled={loading || prompt.trim().length < 10}
+          disabled={loading || Boolean(limit) || prompt.trim().length < 10}
           className="group inline-flex shrink-0 whitespace-nowrap items-center justify-center gap-1.5 self-end sm:self-auto rounded-xl bg-zinc-900 px-5 py-2.5 text-sm font-semibold !text-white shadow-sm transition-all hover:bg-zinc-800 hover:shadow-md active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:scale-100 dark:!bg-white dark:!text-black dark:hover:bg-zinc-100"
         >
           {loading ? (
@@ -263,7 +280,15 @@ export default function LiveDemo() {
       </div>
 
       <div aria-live="polite" className="mt-4">
-        {error ? (
+        {limit ? (
+          <p
+            role="status"
+            data-testid="demo-limit-reached"
+            className="rounded-xl border border-amber-300/70 bg-amber-500/10 px-4 py-3 text-sm text-amber-800 dark:text-amber-200"
+          >
+            {limit.message}
+          </p>
+        ) : error ? (
           <p role="alert" className="rounded-xl border border-rose-300/60 bg-rose-500/10 px-4 py-3 text-sm text-rose-700 dark:text-rose-200">
             {error}
           </p>
@@ -332,7 +357,7 @@ export default function LiveDemo() {
       ) : null}
 
       <p className="mt-3 text-center text-xs text-zinc-500 dark:text-zinc-400">
-        Nothing is saved. Demo input is sent to our AI provider to build the map; limited to a few runs per 10 minutes.
+        Nothing is saved. Demo input is sent to our AI provider to build the map; limited to a few runs per hour.
       </p>
     </div>
   );

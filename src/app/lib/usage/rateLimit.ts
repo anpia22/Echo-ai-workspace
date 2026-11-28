@@ -3,8 +3,9 @@
  *
  * Config (all optional, set in the server environment):
  *   AI_RATE_LIMIT_USER_MAX       requests per window for signed-in users  (default 30)
- *   AI_RATE_LIMIT_ANON_MAX       requests per window for anonymous / demo (default 10)
- *   AI_RATE_LIMIT_WINDOW_MINUTES window length in minutes                 (default 60)
+ *   AI_RATE_LIMIT_ANON_MAX       requests per window for anonymous callers (default 10)
+ *   AI_RATE_LIMIT_DEMO_MAX       ceiling for /api/demo inside that window  (default 5)
+ *   AI_RATE_LIMIT_WINDOW_MINUTES window length in minutes                  (default 60)
  *   AI_RATE_LIMIT_DISABLED=true  turns enforcement off (usage is still logged)
  */
 
@@ -12,12 +13,15 @@ import { createHash } from "node:crypto";
 
 export const DEFAULT_USER_MAX = 30;
 export const DEFAULT_ANON_MAX = 10;
+/** Public /api/demo is cheaper to abuse, so it stops sooner than the app. */
+export const DEFAULT_DEMO_MAX = 5;
 export const DEFAULT_WINDOW_MINUTES = 60;
 
 export type RateLimitConfig = {
   enabled: boolean;
   userMax: number;
   anonMax: number;
+  demoMax: number;
   windowMs: number;
 };
 
@@ -33,6 +37,7 @@ export function getRateLimitConfig(
     enabled: (env.AI_RATE_LIMIT_DISABLED ?? "").trim().toLowerCase() !== "true",
     userMax: parsePositiveInt(env.AI_RATE_LIMIT_USER_MAX, DEFAULT_USER_MAX, 10_000),
     anonMax: parsePositiveInt(env.AI_RATE_LIMIT_ANON_MAX, DEFAULT_ANON_MAX, 10_000),
+    demoMax: parsePositiveInt(env.AI_RATE_LIMIT_DEMO_MAX, DEFAULT_DEMO_MAX, 10_000),
     windowMs: parsePositiveInt(env.AI_RATE_LIMIT_WINDOW_MINUTES, DEFAULT_WINDOW_MINUTES, 1_440) * 60_000,
   };
 }

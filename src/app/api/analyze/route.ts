@@ -20,6 +20,7 @@ import { parseGroupNodesAction, resolveGroupMemberIds } from "../../lib/groupNod
 import { parseMoveNodeAction } from "../../lib/moveNodeAction";
 import { resolveServerActor } from "../../lib/persistence/server/auth";
 import { AI_ERROR_CODE_HEADER, AI_OUTCOME_HEADER, guardAiRequest } from "../../lib/usage/aiGuard";
+import { tokenHeaders } from "../../lib/usage/tokens";
 import { classifyAiError } from "../../lib/observability/aiHealth";
 import { logger } from "../../lib/observability/logger";
 import { AiCallFailed, classifyFailure, describeFailure, runWithResilience } from "../../lib/ai/resilience";
@@ -920,6 +921,7 @@ export async function POST(request: Request) {
 async function handleAnalyze(
   request: Request
 ) {
+  let providerUsage: unknown;
   try {
     const body =
       await request.json();
@@ -1145,6 +1147,8 @@ Keep message concise. If no canvas mutation, actions must be empty.`,
     // READ AI RESPONSE
     // ==================================================
 
+    providerUsage = completion.usage;
+
     const content =
       completion.choices[0]?.message
         ?.content;
@@ -1175,7 +1179,7 @@ Keep message concise. If no canvas mutation, actions must be empty.`,
             "I couldn't reliably interpret that response. Please try again.",
           actions: [],
         },
-        { headers: { [AI_ERROR_CODE_HEADER]: "unparseable_response" } }
+        { headers: { [AI_ERROR_CODE_HEADER]: "unparseable_response", ...tokenHeaders(providerUsage) } }
       );
     }
 
@@ -1193,7 +1197,7 @@ Keep message concise. If no canvas mutation, actions must be empty.`,
             "I couldn't reliably interpret that response. Please try again.",
           actions: [],
         },
-        { headers: { [AI_ERROR_CODE_HEADER]: "unparseable_response" } }
+        { headers: { [AI_ERROR_CODE_HEADER]: "unparseable_response", ...tokenHeaders(providerUsage) } }
       );
     }
 
@@ -1297,9 +1301,7 @@ Keep message concise. If no canvas mutation, actions must be empty.`,
     // RETURN
     // ==================================================
 
-    return NextResponse.json(
-      parsed
-    );
+    return NextResponse.json(parsed, { headers: tokenHeaders(providerUsage) });
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
   } catch (error: any) {
     if (error instanceof PersistenceError) {
@@ -1325,7 +1327,10 @@ Keep message concise. If no canvas mutation, actions must be empty.`,
       logger.reportError(cause, { route: "analyze", errorCode });
     }
 
-    const headers: Record<string, string> = { [AI_ERROR_CODE_HEADER]: errorCode };
+    const headers: Record<string, string> = {
+      [AI_ERROR_CODE_HEADER]: errorCode,
+      ...tokenHeaders(providerUsage),
+    };
     if (kind === "timeout") headers[AI_OUTCOME_HEADER] = "timeout";
     else if (failure.retryable) headers[AI_OUTCOME_HEADER] = "unavailable";
     if (failure.retryAfterSeconds) headers["Retry-After"] = String(failure.retryAfterSeconds);

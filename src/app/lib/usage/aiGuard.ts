@@ -22,6 +22,11 @@ import {
   type RateLimitConfig,
 } from "./rateLimit";
 import { createSupabaseUsageStore, type UsageOutcome, type UsageStore } from "./usageStore";
+import {
+  AI_COMPLETION_TOKENS_HEADER,
+  AI_PROMPT_TOKENS_HEADER,
+  tokenCountFromHeader,
+} from "./tokens";
 
 /** Response header a handler may set to refine the logged outcome; stripped before sending. */
 export const AI_OUTCOME_HEADER = "x-echo-ai-outcome";
@@ -40,6 +45,11 @@ export type AiGuardResult =
 export type AiGuardOptions = {
   route: string;
   model: string;
+  /**
+   * "demo" uses the lower demo ceiling (and never more than the caller's own limit).
+   * Demo requests still share the caller's usage count with the app.
+   */
+  bucket?: "app" | "demo";
 };
 
 export type AiGuardDeps = {
@@ -82,7 +92,8 @@ export function createAiGuard(deps: AiGuardDeps) {
 
     const userId = identity.authenticated ? identity.actor.userId : null;
     const actorKey = userId ? `user:${userId}` : `ip:${getClientIpHash(request, deps.salt)}`;
-    const limit = userId ? config.userMax : config.anonMax;
+    const ownLimit = userId ? config.userMax : config.anonMax;
+    const limit = options.bucket === "demo" ? Math.min(ownLimit, config.demoMax) : ownLimit;
     const nowMs = deps.now();
 
     if (config.enabled) {
@@ -139,11 +150,15 @@ export function createAiGuard(deps: AiGuardDeps) {
         async finish(response: Response) {
           const status = outcomeFromResponse(response);
           const errorCode = response.headers.get(AI_ERROR_CODE_HEADER) ?? undefined;
+          const promptTokens = tokenCountFromHeader(response, AI_PROMPT_TOKENS_HEADER);
+          const completionTokens = tokenCountFromHeader(response, AI_COMPLETION_TOKENS_HEADER);
           response.headers.delete(AI_OUTCOME_HEADER);
           response.headers.delete(AI_ERROR_CODE_HEADER);
+          response.headers.delete(AI_PROMPT_TOKENS_HEADER);
+          response.headers.delete(AI_COMPLETION_TOKENS_HEADER);
           const latencyMs = deps.now() - nowMs;
 
-          // Content-free: route/model/outcome/latency only (the logger also redacts sensitive keys).
+          // Content-free: route/model/outcome/latency/token counts only (no prompt or reply).
           const level = status === "ok" && !errorCode ? "info" : "warn";
           logger[level]("ai.request.finished", {
             route: options.route,
@@ -153,6 +168,8 @@ export function createAiGuard(deps: AiGuardDeps) {
             httpStatus: response.status,
             latencyMs,
             errorCode,
+            promptTokens,
+            completionTokens,
           });
 
           if (!usageId) return;
@@ -161,6 +178,8 @@ export function createAiGuard(deps: AiGuardDeps) {
             httpStatus: response.status,
             latencyMs,
             errorCode,
+            promptTokens,
+            completionTokens,
           });
         },
       },

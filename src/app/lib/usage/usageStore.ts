@@ -28,6 +28,9 @@ export type UsageFinish = {
   httpStatus: number;
   latencyMs: number;
   errorCode?: string;
+  /** Null when the provider did not report a count. */
+  promptTokens: number | null;
+  completionTokens: number | null;
 };
 
 export interface UsageStore {
@@ -107,8 +110,9 @@ export function createSupabaseUsageStore(getClient: () => SupabaseClient = getSe
     },
 
     async finish(id, result) {
+      // Status is written on its own. A missing token column must not drop it.
       try {
-        await getClient()
+        const { error } = await getClient()
           .from(TABLE)
           .update({
             status: result.status,
@@ -117,8 +121,23 @@ export function createSupabaseUsageStore(getClient: () => SupabaseClient = getSe
             error_code: result.errorCode ?? null,
           })
           .eq("id", id);
-      } catch {
-        // Logging must never affect the response.
+        if (error) warnOnce(`finish failed: ${error.message}`);
+      } catch (e) {
+        warnOnce(`finish failed: ${e instanceof Error ? e.message : String(e)}`);
+      }
+
+      if (result.promptTokens == null && result.completionTokens == null) return;
+      try {
+        const { error } = await getClient()
+          .from(TABLE)
+          .update({
+            prompt_tokens: result.promptTokens,
+            completion_tokens: result.completionTokens,
+          })
+          .eq("id", id);
+        if (error) warnOnce(`token counts not stored (${error.message}). Apply 20261126000000_p0_2_usage_tokens.sql`);
+      } catch (e) {
+        warnOnce(`token counts not stored: ${e instanceof Error ? e.message : String(e)}`);
       }
     },
   };

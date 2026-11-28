@@ -1,8 +1,11 @@
 import { NextResponse } from "next/server";
 import OpenAI from "openai";
+import { guardAiRequest } from "../../lib/usage/aiGuard";
+import { tokenHeaders } from "../../lib/usage/tokens";
 
 // Public, no-sign-up demo: turn a messy problem or question into a clean, connected graph.
 // Deliberately separate from /api/analyze (no workspace, no persistence).
+// Cost control shares the P0.2 usage log: a lower ceiling, counted with the caller's other AI requests.
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -13,31 +16,10 @@ const client = new OpenAI({
 });
 
 const MAX_PROMPT_CHARS = 700;
-const RATE_LIMIT = 5; // requests
-const RATE_WINDOW_MS = 10 * 60 * 1000; // per 10 minutes, per IP
+const DEMO_MODEL = "nvidia/nemotron-3-ultra-550b-a55b";
 
 const NODE_TYPES = ["problem", "question", "idea", "solution", "decision", "task"] as const;
 type NodeType = (typeof NODE_TYPES)[number];
-
-const hits = new Map<string, number[]>();
-
-function rateLimited(ip: string): boolean {
-  const now = Date.now();
-  const recent = (hits.get(ip) ?? []).filter((t) => now - t < RATE_WINDOW_MS);
-  if (recent.length >= RATE_LIMIT) {
-    hits.set(ip, recent);
-    return true;
-  }
-  recent.push(now);
-  hits.set(ip, recent);
-  // Keep the map from growing without bound on a long-lived instance.
-  if (hits.size > 5000) {
-    for (const [key, times] of hits) {
-      if (times.every((t) => now - t >= RATE_WINDOW_MS)) hits.delete(key);
-    }
-  }
-  return false;
-}
 
 interface DemoNode {
   id: string;
@@ -88,18 +70,6 @@ function clean(raw: unknown): { nodes: DemoNode[]; edges: DemoEdge[] } {
 }
 
 export async function POST(request: Request) {
-  const ip =
-    request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-    request.headers.get("x-real-ip") ||
-    "unknown";
-
-  if (rateLimited(ip)) {
-    return NextResponse.json(
-      { error: "You've hit the demo limit. Try again in a few minutes, or open the full app." },
-      { status: 429 }
-    );
-  }
-
   let prompt = "";
   try {
     const body = (await request.json()) as { prompt?: unknown };
@@ -121,9 +91,20 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "The live demo is offline right now." }, { status: 503 });
   }
 
+  // Invalid prompts return above and do not spend quota. Real model calls are logged and limited.
+  const guard = await guardAiRequest(request, { route: "demo", model: DEMO_MODEL, bucket: "demo" });
+  if (!guard.ok) return guard.response;
+
+  const response = await runDemo(prompt);
+  await guard.tracker.finish(response);
+  return response;
+}
+
+async function runDemo(prompt: string) {
+  let providerUsage: unknown;
   try {
     const completion = await client.chat.completions.create({
-      model: "nvidia/nemotron-3-ultra-550b-a55b",
+      model: DEMO_MODEL,
       temperature: 0.2,
       reasoning_effort: "none",
       max_tokens: 900,
@@ -162,18 +143,19 @@ Rules:
       ],
     });
 
+    providerUsage = completion.usage;
     const text = completion.choices[0]?.message?.content ?? "";
     if (!text.trim()) {
       console.error("[api/demo] empty model response, finish_reason:", completion.choices[0]?.finish_reason);
     }
     const graph = clean(extractJson(text));
     if (graph.nodes.length < 2) throw new Error("Too few nodes");
-    return NextResponse.json(graph);
+    return NextResponse.json(graph, { headers: tokenHeaders(providerUsage) });
   } catch (error) {
     console.error("[api/demo] failed:", error instanceof Error ? error.message : error);
     return NextResponse.json(
       { error: "Couldn't build a map this time. Try rephrasing and run it again." },
-      { status: 502 }
+      { status: 502, headers: tokenHeaders(providerUsage) }
     );
   }
 }

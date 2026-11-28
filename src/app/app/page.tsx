@@ -909,7 +909,12 @@ function Home() {
     | { kind: "listening" }
     | { kind: "info"; message: string }
     | { kind: "error"; message: string; retryable?: boolean }
+    | { kind: "limit"; message: string }
   >({ kind: "idle" });
+
+  // P0.2: while this is in the future the composer stays quiet instead of firing another request
+  // the server will reject. Cleared by a timer when the window opens again.
+  const rateLimitedUntilRef = useRef(0);
 
   // P1.4: the message whose AI request failed in a retryable way, so Retry re-asks the AI
   // without adding the user's message to the conversation a second time.
@@ -2147,6 +2152,7 @@ function Home() {
     if (!isRetry && !transcript.trim()) return;
     // Viewers cannot change the workspace, so they do not spend AI quota on it.
     if (isWorkspaceReadOnly()) return;
+    if (Date.now() < rateLimitedUntilRef.current) return;
 
     if (analyzeInFlightRef.current || loading) {
       return;
@@ -2312,6 +2318,24 @@ function Home() {
 
       if (!response.ok) {
         console.error("❌ ANALYZE ERROR:", data);
+        if (response.status === 429 && data?.code === "RATE_LIMITED") {
+          const seconds = Number(data.retryAfterSeconds);
+          const waitMs = (Number.isFinite(seconds) && seconds > 0 ? seconds : 60) * 1000;
+          rateLimitedUntilRef.current = Date.now() + waitMs;
+          lastFailedRef.current = null;
+          setVoiceFeedback({
+            kind: "limit",
+            message:
+              typeof data?.error === "string"
+                ? data.error
+                : "You've reached the AI limit. Try again later.",
+          });
+          window.setTimeout(() => {
+            if (!isMountedRef.current || Date.now() < rateLimitedUntilRef.current) return;
+            setVoiceFeedback((prev) => (prev.kind === "limit" ? { kind: "idle" } : prev));
+          }, waitMs);
+          return;
+        }
         const canRetry = data?.retryable === true;
         lastFailedRef.current = canRetry
           ? {
@@ -3083,7 +3107,7 @@ function Home() {
                         if (event.key !== "Enter") return;
                         if (event.shiftKey) return;
                         event.preventDefault();
-                        if (loading || isListening || !transcript.trim()) return;
+                        if (loading || isListening || !transcript.trim() || voiceFeedback.kind === "limit") return;
                         void analyzeTranscript();
                       }}
                       placeholder={isListening ? "Listening..." : loading ? "Echo is thinking..." : "Ask Echo..."}
@@ -3121,7 +3145,7 @@ function Home() {
                       <button
                         onClick={() => void analyzeTranscript()}
                         aria-label="Send message"
-                        disabled={loading || isListening || !transcript.trim()}
+                        disabled={loading || isListening || !transcript.trim() || voiceFeedback.kind === "limit"}
                         className="flex h-9 w-9 items-center justify-center rounded-xl bg-zinc-900 text-white transition-all hover:bg-zinc-800 dark:bg-white dark:text-black dark:hover:bg-zinc-200 disabled:cursor-not-allowed disabled:opacity-50 disabled:bg-zinc-100 disabled:text-zinc-400 dark:disabled:bg-zinc-800 dark:disabled:text-zinc-600"
                         title={loading ? "Echo is thinking..." : "Send message (Enter)"}
                       >
@@ -3174,6 +3198,8 @@ function Home() {
                         className={`min-w-0 flex-1 text-right text-xs leading-snug transition-colors ${
                           voiceFeedback.kind === "error"
                             ? "text-red-500 dark:text-red-400 font-medium"
+                            : voiceFeedback.kind === "limit"
+                            ? "text-amber-700 dark:text-amber-300 font-medium"
                             : voiceFeedback.kind === "info"
                             ? "text-emerald-600 dark:text-emerald-400"
                             : voiceFeedback.kind === "listening"
@@ -3183,6 +3209,8 @@ function Home() {
                       >
                         {voiceFeedback.kind === "listening"
                           ? "Listening…"
+                          : voiceFeedback.kind === "limit"
+                          ? <span data-testid="ai-limit-reached">{voiceFeedback.message}</span>
                           : voiceFeedback.kind === "error" || voiceFeedback.kind === "info"
                           ? voiceFeedback.message
                           : "Ready"}

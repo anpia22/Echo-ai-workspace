@@ -94,5 +94,5 @@ How the tests are organised, and how to add one: [`tests/README.md`](tests/READM
 
 - Architecture, phase history and the post-hackathon plan live in [`docs/ai`](docs/ai); start with [`ROADMAP.md`](docs/ai/ROADMAP.md) for what is built and what is next.
 - Agents working in this repo should follow [`AGENTS.md`](AGENTS.md) (targeted reads, frozen subsystems, graphify for finding code).
-- The demo endpoint keeps its rate limit (5 runs per 10 minutes per IP) in memory, so it resets on cold starts and is not shared across instances.
+- The public demo (`/api/demo`) uses the same usage log as the app, with a lower ceiling (default 5 requests per hour, `AI_RATE_LIMIT_DEMO_MAX`). Invalid prompts do not spend that allowance.
 - Next.js 16 has breaking changes from older versions. See `node_modules/next/dist/docs/` before changing framework-level code.

@@ -7,8 +7,10 @@
 process.env.NEXT_PUBLIC_SUPABASE_URL = "https://dummy-project.supabase.co";
 process.env.SUPABASE_SERVICE_ROLE_KEY = "dummy-service-key";
 
+import { readFileSync } from "node:fs";
 import {
   DEFAULT_ANON_MAX,
+  DEFAULT_DEMO_MAX,
   DEFAULT_USER_MAX,
   MemoryWindowCounter,
   describeWait,
@@ -17,6 +19,12 @@ import {
   getRateLimitConfig,
 } from "../src/app/lib/usage/rateLimit";
 import { AI_OUTCOME_HEADER, createAiGuard } from "../src/app/lib/usage/aiGuard";
+import {
+  AI_COMPLETION_TOKENS_HEADER,
+  AI_PROMPT_TOKENS_HEADER,
+  readTokenUsage,
+  tokenHeaders,
+} from "../src/app/lib/usage/tokens";
 import type { UsageFinish, UsageStart, UsageStore } from "../src/app/lib/usage/usageStore";
 import { PersistenceError } from "../src/app/lib/persistence/server/errors";
 
@@ -40,7 +48,9 @@ const HOUR = 60 * MIN;
 
 console.log("config");
 const def = getRateLimitConfig({});
-check("defaults", def.enabled && def.userMax === DEFAULT_USER_MAX && def.anonMax === DEFAULT_ANON_MAX && def.windowMs === HOUR);
+check("defaults", def.enabled && def.userMax === DEFAULT_USER_MAX && def.anonMax === DEFAULT_ANON_MAX && def.demoMax === DEFAULT_DEMO_MAX && def.windowMs === HOUR);
+check("demo ceiling", getRateLimitConfig({ AI_RATE_LIMIT_DEMO_MAX: "8" }).demoMax === 8);
+check("invalid demo ceiling falls back", getRateLimitConfig({ AI_RATE_LIMIT_DEMO_MAX: "0" }).demoMax === DEFAULT_DEMO_MAX);
 const custom = getRateLimitConfig({ AI_RATE_LIMIT_USER_MAX: "5", AI_RATE_LIMIT_ANON_MAX: "2", AI_RATE_LIMIT_WINDOW_MINUTES: "10" });
 check("custom values", custom.userMax === 5 && custom.anonMax === 2 && custom.windowMs === 10 * MIN);
 const junk = getRateLimitConfig({ AI_RATE_LIMIT_USER_MAX: "abc", AI_RATE_LIMIT_ANON_MAX: "-4", AI_RATE_LIMIT_WINDOW_MINUTES: "0" });
@@ -59,6 +69,15 @@ check("over limit is blocked", !d3.allowed && d3.remaining === 0);
 check("retry-after = when the oldest request leaves the window", d3.retryAfterSeconds === 50 * 60, String(d3.retryAfterSeconds));
 const d4 = evaluateLimit({ count: 5, limit: 3, oldestMs: 0, nowMs: 2 * HOUR, windowMs: HOUR });
 check("retry-after is never below 1 second", d4.retryAfterSeconds === 1);
+
+console.log("token counts");
+check("missing usage is null", readTokenUsage(undefined).promptTokens === null && readTokenUsage(null).completionTokens === null);
+const parsed = readTokenUsage({ prompt_tokens: 120.4, completion_tokens: 30, total_tokens: 150 });
+check("reads and rounds provider usage", parsed.promptTokens === 120 && parsed.completionTokens === 30);
+check("junk and negatives are dropped", readTokenUsage({ prompt_tokens: -1, completion_tokens: "12" }).promptTokens === null && readTokenUsage({ prompt_tokens: -1, completion_tokens: "12" }).completionTokens === null);
+const headers = tokenHeaders({ prompt_tokens: 4, completion_tokens: 9 });
+check("headers carry both counts", headers[AI_PROMPT_TOKENS_HEADER] === "4" && headers[AI_COMPLETION_TOKENS_HEADER] === "9");
+check("no headers when the provider sent no usage", Object.keys(tokenHeaders({})).length === 0);
 
 console.log("describeWait");
 check("seconds", describeWait(20) === "less than a minute");
@@ -186,12 +205,19 @@ async function guardTests() {
   {
     const { guard, rows, advance } = makeGuard();
     let g = await guard(req({ "x-test-user": "u1" }), opts);
-    if (g.ok) { advance(1234); await g.tracker.finish(Response.json({ message: "hi", actions: [] })); }
+    const withTokens = Response.json(
+      { message: "hi", actions: [] },
+      { headers: { [AI_PROMPT_TOKENS_HEADER]: "80", [AI_COMPLETION_TOKENS_HEADER]: "15" } }
+    );
+    if (g.ok) { advance(1234); await g.tracker.finish(withTokens); }
     check("success -> status ok with latency", rows[0].finish?.status === "ok" && rows[0].finish?.latencyMs === 1234 && rows[0].finish?.httpStatus === 200, JSON.stringify(rows[0].finish));
+    check("token headers are stored as counts", rows[0].finish?.promptTokens === 80 && rows[0].finish?.completionTokens === 15);
+    check("token headers are stripped before the client sees them", withTokens.headers.get(AI_PROMPT_TOKENS_HEADER) === null && withTokens.headers.get(AI_COMPLETION_TOKENS_HEADER) === null);
 
     g = await guard(req({ "x-test-user": "u1" }), opts);
     if (g.ok) await g.tracker.finish(Response.json({ error: "x" }, { status: 500 }));
     check("HTTP 500 -> status error", rows[1].finish?.status === "error" && rows[1].finish?.httpStatus === 500);
+    check("a reply with no token headers stores null counts", rows[1].finish?.promptTokens === null && rows[1].finish?.completionTokens === null);
 
     g = await guard(req({ "x-test-user": "u1" }), opts);
     let timeoutResponse = Response.json({ message: "slow" }, { headers: { [AI_OUTCOME_HEADER]: "timeout" } });
@@ -231,6 +257,20 @@ async function guardTests() {
     check("failed insert never breaks the request", g.ok && !threw);
   }
 
+  console.log("guard: demo ceiling");
+  {
+    const { guard, rows } = makeGuard({ env: { AI_RATE_LIMIT_DEMO_MAX: "1" } });
+    const demo = { route: "demo", model: "demo-model", bucket: "demo" as const };
+    const first = await guard(req({ "x-test-user": "u1" }), demo);
+    check("first demo request allowed", first.ok);
+    if (first.ok) await first.tracker.finish(Response.json({ nodes: [] }));
+    const second = await guard(req({ "x-test-user": "u1" }), demo);
+    check("demo ceiling blocks before the app limit", !second.ok && second.response.status === 429);
+    const app = await guard(req({ "x-test-user": "u1" }), opts);
+    check("app route still has room after the demo ceiling", app.ok);
+    check("demo usage is logged on the demo route", rows[0]?.route === "demo" && rows[0]?.model === "demo-model");
+  }
+
   console.log("guard: disabled");
   {
     const { guard, rows } = makeGuard({ env: { AI_RATE_LIMIT_DISABLED: "true" } });
@@ -242,6 +282,17 @@ async function guardTests() {
     check("never blocks when disabled", allAllowed);
     check("still logs usage when disabled", rows.length === 10);
   }
+
+  console.log("limit-reached UI");
+  const page = readFileSync(new URL("../src/app/app/page.tsx", import.meta.url), "utf8");
+  const demoPage = readFileSync(new URL("../src/app/components/marketing/LiveDemo.tsx", import.meta.url), "utf8");
+  const demoRoute = readFileSync(new URL("../src/app/api/demo/route.ts", import.meta.url), "utf8");
+  check("app shows a limit state and does not offer Retry for it", page.includes('kind: "limit"') && page.includes('data-testid="ai-limit-reached"') && page.includes('data?.code === "RATE_LIMITED"'));
+  check("app does not send again while the limit window is open", page.includes("Date.now() < rateLimitedUntilRef.current"));
+  check("public demo uses the shared guard", demoRoute.includes('bucket: "demo"') && demoRoute.includes("guardAiRequest") && !demoRoute.includes("rateLimited("));
+  const analyzeRoute = readFileSync(new URL("../src/app/api/analyze/route.ts", import.meta.url), "utf8");
+  check("analyze and demo attach provider token counts", analyzeRoute.includes("tokenHeaders(providerUsage)") && demoRoute.includes("tokenHeaders(providerUsage)"));
+  check("public demo has its own limit notice", demoPage.includes('data-testid="demo-limit-reached"') && demoPage.includes('data?.code === "RATE_LIMITED"'));
 }
 
 guardTests()
