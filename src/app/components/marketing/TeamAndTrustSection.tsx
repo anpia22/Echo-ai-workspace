@@ -90,3 +90,39 @@ export function BringInYourTeamSection() {
     </section>
   );
 }
+
+const NEW_IN_ECHO = [
+  {
+    title: "Ask what you already decided",
+    body: "Ask a question and Echo answers from the canvas items and messages saved across your workspace's conversations. It cites what it used, so you can open the conversation and check.",
+    icon: Icons.chat,
+  },
+  {
+    title: "Watch the map take shape",
+    body: "Echo's reply appears as it is written, and new ideas show up faded before they settle on the canvas. One undo still removes the whole change.",
+    icon: Icons.graph,
+  },
+  {
+    title: "See when Echo is busy for a teammate",
+    body: "In a live room, people on the same conversation see that Echo is working for someone, so a change to the canvas doesn't arrive out of nowhere.",
+    icon: Icons.users,
+  },
+];
+
+/** Home and how-it-works pages: the newest features. */
+export function NewInEchoSection() {
+  return (
+    <section className="py-14 sm:py-20">
+      <SectionHeader
+        eyebrow="New in Echo"
+        title="Find past decisions, and follow new ones as they form"
+        subtitle="Your saved work is searchable by question, and the AI no longer makes you wait in the dark."
+      />
+      <BentoGrid>
+        {NEW_IN_ECHO.map((item) => (
+          <BentoCard key={item.title} title={item.title} body={item.body} icon={item.icon} />
+        ))}
+      </BentoGrid>
+    </section>
+  );
+}

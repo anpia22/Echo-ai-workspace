@@ -89,6 +89,10 @@ check("the team section has all six capabilities", ["Invite your team", "Share o
 check("it appears on the home page and on how-it-works", /TeamAndTrustSection/.test(read("src/app/(marketing)/page.tsx")) && /BringInYourTeamSection/.test(read("src/app/(marketing)/how-it-works/page.tsx")));
 check("the about page has teams, sharing and resilience", /title: "Teams"/.test(read("src/app/(marketing)/about/page.tsx")) && /title: "Sharing"/.test(read("src/app/(marketing)/about/page.tsx")) && /title: "Resilience"/.test(read("src/app/(marketing)/about/page.tsx")));
 
+check("search is described with its limits", /Meeting transcripts are not searched yet/.test(geo) && /AI answers can be wrong/.test(geo));
+check("the new section is on the home page and on how-it-works", /<NewInEchoSection \/>/.test(read("src/app/(marketing)/page.tsx")) && /<NewInEchoSection \/>/.test(read("src/app/(marketing)/how-it-works/page.tsx")));
+check("pricing lists asking the workspace", /Ask your workspace, with cited sources/.test(pricing));
+
 console.log("crawlers and AI");
 const site = read("src/lib/site.ts");
 check("shared conversations, invites and the admin page are blocked for crawlers", /PRIVATE_PATHS = \[[^\]]*"\/share\/"[^\]]*"\/invite\/"[^\]]*"\/admin"/.test(site));

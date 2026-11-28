@@ -14,6 +14,9 @@ export const ECHO_FEATURES = [
   "Real-time collaboration with shared cursors in the same workspace",
   "Live meetings with screen sharing and a single presenter",
   "Persistent workspace so ideas can be continued where they were left",
+  "Ask a question and get an answer from your saved work, with sources",
+  "Replies and new canvas items that appear while the AI is still answering",
+  "A notice when the AI is working for a teammate on the same conversation",
   "Team invites with editor and viewer roles",
   "Read-only public links for sharing a single conversation",
   "Undo and redo of your own changes, without undoing teammates' work",
@@ -34,6 +37,11 @@ export const ECHO_FAQ: { question: string; answer: string }[] = [
     question: "How does Echo turn conversation into a visual canvas?",
     answer:
       "You talk an idea through with Echo. As the thinking becomes clearer, Echo helps organize it into connected concepts, options, and decisions on a spatial canvas that you and your team can keep editing.",
+  },
+  {
+    question: "Can I ask Echo what we already decided?",
+    answer:
+      "Yes. Use Ask to put a question to your workspace. Echo answers from the saved canvas items and chat messages in that workspace, cites the ones it used, and says when they do not answer the question. Meeting transcripts are not searched yet. AI answers can be wrong, so open the sources for anything that matters.",
   },
   {
     question: "Can I use Echo with my team?",

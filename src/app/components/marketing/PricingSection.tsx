@@ -11,6 +11,7 @@ export const PRICING_TIERS = [
     features: [
       "Up to 5 active decision workspaces",
       "Interactive spatial canvas with AI mapping",
+      "Ask your workspace, with cited sources",
       "Pre-built decision templates (ADR, Build vs Buy)",
       "Fast NVIDIA Nemotron AI inference",
       "Copy decision schemas & export to Markdown",

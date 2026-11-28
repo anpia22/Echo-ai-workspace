@@ -16,7 +16,7 @@ import { BeforeAfterComparison } from "../components/marketing/BeforeAfterCompar
 import { ArchitectureAndVoiceSection } from "../components/marketing/ArchitectureAndVoiceSection";
 import { PricingSection } from "../components/marketing/PricingSection";
 
-import { TeamAndTrustSection } from "../components/marketing/TeamAndTrustSection";
+import { NewInEchoSection, TeamAndTrustSection } from "../components/marketing/TeamAndTrustSection";
 
 const title = "Echo: The AI Workspace That Thinks With You";
 const description =
@@ -119,6 +119,8 @@ export default function HomePage() {
       </section>
 
       {/* What a team gets: access, sharing, resilience */}
+      <NewInEchoSection />
+
       <TeamAndTrustSection />
 
       {/* One audience, concrete jobs */}
