@@ -15,6 +15,7 @@ import {
   validateCanvasSnapshot,
   type CanvasSnapshot,
 } from "./canvasSnapshot";
+import { isForOpenConversation, labelWithConversation } from "./conversationScope";
 import {
   NODE_DELETED_EVENT,
   NODE_MOVED_EVENT,
@@ -104,6 +105,8 @@ export type RoomConnection = {
 
 export type RoomChannelSyncHandlers = {
   getSnapshot: () => CanvasSnapshot;
+  /** The conversation on screen. Canvas messages are only exchanged within the same one. */
+  getConversationId: () => string | null;
   onRemoteSnapshot: (snapshot: CanvasSnapshot) => void;
   onRemoteNodeEvent?: (event: NodeCollaborationEvent) => void;
   onRemoteEdgeEvent?: (event: EdgeCollaborationEvent) => void;
@@ -230,6 +233,19 @@ type PublishContext = {
   senderId: string;
 };
 
+/** Sends a canvas message labelled with the open conversation; sends nothing if there is none. */
+function sendCanvasMessage(
+  channel: RealtimeChannel,
+  event: string,
+  payload: object,
+  conversationId: string | null
+): void {
+  const labelled = labelWithConversation(payload, conversationId);
+  if (labelled) {
+    void channel.send({ type: "broadcast", event, payload: labelled });
+  }
+}
+
 const NOOP_BROADCAST: RoomBroadcast = {
   broadcastNodeUpsert: () => {},
   broadcastNodeDeleted: () => {},
@@ -307,6 +323,7 @@ export function useRoomChannel(
   );
 
   const getSnapshotRef = useRef(syncHandlers?.getSnapshot);
+  const getConversationIdRef = useRef(syncHandlers?.getConversationId);
   const onRemoteSnapshotRef = useRef(syncHandlers?.onRemoteSnapshot);
   const onRemoteNodeEventRef = useRef(syncHandlers?.onRemoteNodeEvent);
   const onRemoteEdgeEventRef = useRef(syncHandlers?.onRemoteEdgeEvent);
@@ -330,6 +347,7 @@ export function useRoomChannel(
 
   useEffect(() => {
     getSnapshotRef.current = syncHandlers?.getSnapshot;
+    getConversationIdRef.current = syncHandlers?.getConversationId;
     onRemoteSnapshotRef.current = syncHandlers?.onRemoteSnapshot;
     onRemoteNodeEventRef.current = syncHandlers?.onRemoteNodeEvent;
     onRemoteEdgeEventRef.current = syncHandlers?.onRemoteEdgeEvent;
@@ -417,16 +435,20 @@ export function useRoomChannel(
 
     channelRef.current = channel;
 
+    const inOpenConversation = (payload: unknown) =>
+      isForOpenConversation(payload, getConversationIdRef.current?.() ?? null);
+
     const sendRequestSync = () => {
-      void channel.send({
-        type: "broadcast",
-        event: REQUEST_SYNC_EVENT,
-        payload: {
+      sendCanvasMessage(
+        channel,
+        REQUEST_SYNC_EVENT,
+        {
           type: REQUEST_SYNC_EVENT,
           from: participant.userId,
           roomId,
         },
-      });
+        getConversationIdRef.current?.() ?? null
+      );
     };
 
     const sendSyncState = () => {
@@ -438,20 +460,21 @@ export function useRoomChannel(
 
       const snapshot = createCanvasSnapshot(getSnapshot());
 
-      void channel.send({
-        type: "broadcast",
-        event: SYNC_STATE_EVENT,
-        payload: {
+      sendCanvasMessage(
+        channel,
+        SYNC_STATE_EVENT,
+        {
           type: SYNC_STATE_EVENT,
           from: participant.userId,
           roomId,
           canvas: snapshot,
         },
-      });
+        getConversationIdRef.current?.() ?? null
+      );
     };
 
     channel.on("broadcast", { event: REQUEST_SYNC_EVENT }, ({ payload }) => {
-      if (cancelled || !isRequestSyncPayload(payload)) {
+      if (cancelled || !isRequestSyncPayload(payload) || !inOpenConversation(payload)) {
         return;
       }
 
@@ -463,7 +486,7 @@ export function useRoomChannel(
     });
 
     channel.on("broadcast", { event: SYNC_STATE_EVENT }, ({ payload }) => {
-      if (cancelled || appliedRemoteSnapshot || !isSyncStatePayload(payload)) {
+      if (cancelled || appliedRemoteSnapshot || !isSyncStatePayload(payload) || !inOpenConversation(payload)) {
         return;
       }
 
@@ -501,7 +524,7 @@ export function useRoomChannel(
     });
 
     const handleNodeEvent = ({ payload }: { payload: unknown }) => {
-      if (cancelled) {
+      if (cancelled || !inOpenConversation(payload)) {
         return;
       }
 
@@ -523,7 +546,7 @@ export function useRoomChannel(
     channel.on("broadcast", { event: NODE_MOVED_EVENT }, handleNodeEvent);
 
     const handleEdgeEvent = ({ payload }: { payload: unknown }) => {
-      if (cancelled) {
+      if (cancelled || !inOpenConversation(payload)) {
         return;
       }
 
@@ -544,7 +567,7 @@ export function useRoomChannel(
     channel.on("broadcast", { event: EDGE_DELETED_EVENT }, handleEdgeEvent);
 
     const handleGroupEvent = ({ payload }: { payload: unknown }) => {
-      if (cancelled) {
+      if (cancelled || !inOpenConversation(payload)) {
         return;
       }
 
@@ -948,16 +971,17 @@ export function useRoomChannel(
       return;
     }
 
-    void channel.send({
-      type: "broadcast",
-      event: NODE_UPSERT_EVENT,
-      payload: {
+    sendCanvasMessage(
+      channel,
+      NODE_UPSERT_EVENT,
+      {
         type: NODE_UPSERT_EVENT,
         roomId: meta.roomId,
         senderId: meta.senderId,
         node: cloneCanvasNode(node),
       },
-    });
+      getConversationIdRef.current?.() ?? null
+    );
   }, []);
 
   const broadcastNodeDeleted = useCallback((nodeId: string) => {
@@ -968,16 +992,17 @@ export function useRoomChannel(
       return;
     }
 
-    void channel.send({
-      type: "broadcast",
-      event: NODE_DELETED_EVENT,
-      payload: {
+    sendCanvasMessage(
+      channel,
+      NODE_DELETED_EVENT,
+      {
         type: NODE_DELETED_EVENT,
         roomId: meta.roomId,
         senderId: meta.senderId,
         nodeId,
       },
-    });
+      getConversationIdRef.current?.() ?? null
+    );
   }, []);
 
   const broadcastNodeMoved = useCallback(
@@ -993,10 +1018,10 @@ export function useRoomChannel(
         return;
       }
 
-      void channel.send({
-        type: "broadcast",
-        event: NODE_MOVED_EVENT,
-        payload: {
+      sendCanvasMessage(
+        channel,
+        NODE_MOVED_EVENT,
+        {
           type: NODE_MOVED_EVENT,
           roomId: meta.roomId,
           senderId: meta.senderId,
@@ -1006,7 +1031,8 @@ export function useRoomChannel(
             y: position.y,
           },
         },
-      });
+        getConversationIdRef.current?.() ?? null
+      );
     },
     []
   );
@@ -1019,16 +1045,17 @@ export function useRoomChannel(
       return;
     }
 
-    void channel.send({
-      type: "broadcast",
-      event: EDGE_UPSERT_EVENT,
-      payload: {
+    sendCanvasMessage(
+      channel,
+      EDGE_UPSERT_EVENT,
+      {
         type: EDGE_UPSERT_EVENT,
         roomId: meta.roomId,
         senderId: meta.senderId,
         edge: cloneCanvasEdge(edge),
       },
-    });
+      getConversationIdRef.current?.() ?? null
+    );
   }, []);
 
   const broadcastEdgeDeleted = useCallback((edgeId: string) => {
@@ -1039,16 +1066,17 @@ export function useRoomChannel(
       return;
     }
 
-    void channel.send({
-      type: "broadcast",
-      event: EDGE_DELETED_EVENT,
-      payload: {
+    sendCanvasMessage(
+      channel,
+      EDGE_DELETED_EVENT,
+      {
         type: EDGE_DELETED_EVENT,
         roomId: meta.roomId,
         senderId: meta.senderId,
         edgeId,
       },
-    });
+      getConversationIdRef.current?.() ?? null
+    );
   }, []);
 
   const broadcastGroupUpsert = useCallback((group: CanvasGroup) => {
@@ -1059,16 +1087,17 @@ export function useRoomChannel(
       return;
     }
 
-    void channel.send({
-      type: "broadcast",
-      event: GROUP_UPSERT_EVENT,
-      payload: {
+    sendCanvasMessage(
+      channel,
+      GROUP_UPSERT_EVENT,
+      {
         type: GROUP_UPSERT_EVENT,
         roomId: meta.roomId,
         senderId: meta.senderId,
         group: cloneCanvasGroup(group),
       },
-    });
+      getConversationIdRef.current?.() ?? null
+    );
   }, []);
 
   const broadcastGroupDeleted = useCallback((groupId: string) => {
@@ -1079,16 +1108,17 @@ export function useRoomChannel(
       return;
     }
 
-    void channel.send({
-      type: "broadcast",
-      event: GROUP_DELETED_EVENT,
-      payload: {
+    sendCanvasMessage(
+      channel,
+      GROUP_DELETED_EVENT,
+      {
         type: GROUP_DELETED_EVENT,
         roomId: meta.roomId,
         senderId: meta.senderId,
         groupId,
       },
-    });
+      getConversationIdRef.current?.() ?? null
+    );
   }, []);
 
   const broadcastCursorMove = useCallback(

@@ -683,8 +683,12 @@ function Home() {
     ((payload: unknown) => Promise<void>) | null
   >(null);
 
+  // Declared before the room hook, which only exchanges canvas messages for this conversation.
+  const activeConversationIdRef = useRef<string | null>(null);
+
   const roomConnection = useRoomChannel(isLoaded ? roomId : null, {
     getSnapshot: () => createCanvasSnapshot(canvasRef.current),
+    getConversationId: () => activeConversationIdRef.current,
     onRemoteSnapshot: (snapshot) => {
       remoteSnapshotAppliedRef.current = true;
       canvasRef.current = snapshot;
@@ -956,9 +960,6 @@ function Home() {
     useRef(0);
   const activeConversationGenRef =
     canvasRequestGenerationRef;
-
-  const activeConversationIdRef =
-    useRef<string | null>(null);
 
   const currentWorkspaceIdRef =
     useRef<string | null>(null);

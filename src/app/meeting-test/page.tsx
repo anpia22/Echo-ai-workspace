@@ -17,6 +17,7 @@ function MeetingTestContent() {
 
   const roomConnection = useRoomChannel(roomId, {
     getSnapshot: () => createCanvasSnapshot({ nodes: [], edges: [], groups: [] }),
+    getConversationId: () => null, // meeting-only test page: no canvas to sync
     onRemoteSnapshot: () => {},
     onMeetingSignal: (payload) => {
       void meetingHandleSignalRef.current?.(payload);
