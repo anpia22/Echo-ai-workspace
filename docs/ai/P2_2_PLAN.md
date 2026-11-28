@@ -105,6 +105,14 @@ Each step is a separate commit that leaves the app working.
 - On the deployed host: confirm chunks arrive progressively (proxies and compression can buffer) and the function time limit is long enough.
 - Turn on `AI_STREAMING_ENABLED`; turning it off restores today's behaviour.
 
+### Step 6 so far (2026-11-28): single browser done, the rest open
+
+Headless Chrome against a local production build, with every API call and the model faked (nothing reached a real database or model), light and dark: previews draw faded with dashed connections; the reply text shows while streaming; they turn into the applied items; one Undo removes the change and Redo restores it; a reload matches; a question adds nothing; a failure part-way removes the preview and offers Retry; switching conversation cancels the request with no error; no page errors.
+
+**Found and fixed:** with the view zoomed in on existing items, new items appeared off screen. The canvas now zooms out just enough to show them (never in), except while following someone or after you have panned or zoomed during that reply. Following is covered only by a code check.
+
+**Still open:** two browsers (indicator, room scoping), the real model through the browser, the hosted site (progressive delivery, function time limit), then turning the flag on.
+
 ## Frozen areas this touches
 
 | Area | Change |

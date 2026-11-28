@@ -16,6 +16,22 @@ const sameNode = (a: CanvasNode, b: CanvasNode) =>
   a.position.x === b.position.x &&
   a.position.y === b.position.y;
 
+/** True when any item is not entirely inside the visible part of the canvas. */
+export function isAnyOutOfView(
+  positions: Array<{ x: number; y: number }>,
+  viewport: { x: number; y: number; zoom: number },
+  view: { width: number; height: number },
+  item: { width: number; height: number }
+): boolean {
+  return positions.some((p) => {
+    const left = p.x * viewport.zoom + viewport.x;
+    const top = p.y * viewport.zoom + viewport.y;
+    return (
+      left < 0 || top < 0 || left + item.width * viewport.zoom > view.width || top + item.height * viewport.zoom > view.height
+    );
+  });
+}
+
 export function buildPreview(
   canvas: CanvasState,
   actions: Array<Record<string, unknown>>,

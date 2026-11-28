@@ -7,7 +7,7 @@
 import { readFileSync } from "node:fs";
 import { applyCanvasActions, type CanvasState } from "../src/app/lib/applyCanvasActions";
 import { requestAnalyze } from "../src/app/lib/streaming/analyzeClient";
-import { buildPreview } from "../src/app/lib/streaming/preview";
+import { buildPreview, isAnyOutOfView } from "../src/app/lib/streaming/preview";
 
 let passed = 0;
 let failed = 0;
@@ -97,6 +97,14 @@ async function main() {
   check("renames, moves and deletions are not previewed",
     buildPreview(canvas, [{ type: "UPDATE_NODE", targetTitle: "Drop off", updates: { title: "X" } }, { type: "DELETE_NODE", targetTitle: "X" }]).nodes.length === 0);
 
+  const view = { width: 1000, height: 600 };
+  const item = { width: 250, height: 200 };
+  const at = (x: number, y: number, zoom = 1, offset = { x: 0, y: 0 }) => isAnyOutOfView([{ x, y }], { ...offset, zoom }, view, item);
+  check("an item fully on screen needs no zooming", !at(0, 0) && !at(750, 400));
+  check("an item partly or wholly off any edge does", at(-1, 0) && at(0, -1) && at(751, 0) && at(0, 401));
+  check("zoom and pan are taken into account", at(500, 0, 2) && !at(500, 0, 1) && !at(-100, 0, 1, { x: 100, y: 0 }));
+  check("nothing new, nothing to reveal", !isAnyOutOfView([], { x: 0, y: 0, zoom: 1 }, view, item));
+
   // ---------------------------------------------------------------- wiring
   const read = (p: string) => readFileSync(p, "utf8").replace(/\r\n/g, "\n");
   const page = read("src/app/app/page.tsx");
@@ -106,6 +114,8 @@ async function main() {
   check("previews are cleared however the request ends", /finally \{[^}]{0,200}analyzeAbortRef\.current = null;\s*setStreaming\(null\);/.test(page));
   check("previews never reach the real canvas, saves or the room", !/(setCanvas|canvasRef\.current =|enqueueConversationCanvasSave|persistCanvas|publishLocal\w+)\([^)]*(streaming|preview)/i.test(page));
   const canvasView = read("src/app/components/EchoCanvas.tsx");
+  check("the view is not moved while following someone", page.includes("revealPreview={!roomConnection.followingUserId}") && /!revealPreview \|\| movedDuringReplyRef\.current/.test(canvasView) && page.includes("replyPending={loading}"));
+  check("the view never zooms in to show a preview", canvasView.includes("maxZoom: viewport.zoom"));
   check("the canvas draws previews outside its own node state", /nodes=\{\[\.\.\.nodes, \.\.\.previewNodes\]\}/.test(canvasView) && /draggable: false,\n\s*selectable: false,/.test(canvasView));
 
   process.stdout.write(`\n${passed} passed, ${failed} failed\n`);

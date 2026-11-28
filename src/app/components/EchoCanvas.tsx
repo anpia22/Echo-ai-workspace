@@ -27,6 +27,7 @@ import {
 import "@xyflow/react/dist/style.css";
 
 import { NODE_HEIGHT, NODE_WIDTH } from "../lib/canvasLayout";
+import { isAnyOutOfView } from "../lib/streaming/preview";
 import type { RemoteCursor } from "../lib/collaboration/cursorEvents";
 import type { Participant } from "../lib/collaboration/participant";
 import {
@@ -104,6 +105,10 @@ export type EchoCanvasProps = {
   readOnly?: boolean;
   /** P2.2: items from a reply still arriving. Drawn faded; never part of the canvas itself. */
   preview?: { nodes: CanvasNode[]; edges: CanvasEdge[] };
+  /** P2.2: false while the view is someone else's to control (Follow Me). */
+  revealPreview?: boolean;
+  /** P2.2: true from sending a request until its reply is finished. */
+  replyPending?: boolean;
 };
 
 type EchoNodeData = {
@@ -449,6 +454,8 @@ function EchoCanvasInner({
   roomId,
   readOnly = false,
   preview,
+  revealPreview = true,
+  replyPending = false,
 }: EchoCanvasProps) {
   const { resolvedTheme } = useTheme();
   const isLight = resolvedTheme === "light";
@@ -456,7 +463,14 @@ function EchoCanvasInner({
     screenToFlowPosition,
     getViewport,
     setViewport: rfSetViewport,
+    fitView,
   } = useReactFlow();
+  const canvasAreaRef = useRef<HTMLDivElement>(null);
+  /** Set when the person pans or zooms during a reply: their view is then left alone. */
+  const movedDuringReplyRef = useRef(false);
+  useEffect(() => {
+    if (!replyPending) movedDuringReplyRef.current = false;
+  }, [replyPending]);
 
   const localViewportRef = useRef<ViewportState>({ x: 0, y: 0, zoom: 1 });
   const isLeaderRef = useRef(Boolean(isLeader));
@@ -903,6 +917,25 @@ function EchoCanvasInner({
       }));
   }, [preview, canvas.nodes]);
 
+  // P2.2: if new items would arrive off screen, zoom out enough to show them. Never zooms in.
+  useEffect(() => {
+    const area = canvasAreaRef.current;
+    if (!preview || !area || !revealPreview || movedDuringReplyRef.current || preview.nodes.length === 0) return;
+    const viewport = getViewport();
+    const hidden = isAnyOutOfView(
+      preview.nodes.map((node) => node.position),
+      viewport,
+      { width: area.clientWidth, height: area.clientHeight },
+      { width: NODE_WIDTH, height: NODE_HEIGHT }
+    );
+    if (!hidden) return;
+    // Wait a frame so the new items are part of what gets fitted.
+    const frame = requestAnimationFrame(() => {
+      void fitView({ padding: 0.12, maxZoom: viewport.zoom, duration: 300 });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [preview, revealPreview, getViewport, fitView]);
+
   const handleNodesChange = useCallback(
     (changes: NodeChange<Node<EchoNodeData | EchoGroupData>>[]) => {
       if (readOnly) {
@@ -947,6 +980,7 @@ function EchoCanvasInner({
 
   return (
     <div
+      ref={canvasAreaRef}
       className="h-full w-full bg-slate-100/70 dark:bg-zinc-950 transition-colors duration-200"
       onPointerMove={handlePointerMove}
     >
@@ -957,6 +991,10 @@ function EchoCanvasInner({
         onNodesChange={handleNodesChange}
         onEdgesChange={onEdgesChange}
         onConnect={onConnect}
+        // Only moves made by the person carry an event; our own fitting does not.
+        onMoveStart={(event) => {
+          if (event && replyPending) movedDuringReplyRef.current = true;
+        }}
         fitView
         fitViewOptions={{ padding: 0.12 }}
         minZoom={0.2}

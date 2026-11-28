@@ -3015,6 +3015,8 @@ function Home() {
                 roomId={roomId}
                 canvas={canvas}
                 preview={visibleReply?.preview ?? undefined}
+                revealPreview={!roomConnection.followingUserId}
+                replyPending={loading}
                 readOnly={isViewOnly}
                 onNodePositionChange={
                   updateNodePosition
