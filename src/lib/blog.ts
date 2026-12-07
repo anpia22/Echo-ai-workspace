@@ -19,6 +19,118 @@ export type BlogPost = {
 
 export const BLOG_POSTS: BlogPost[] = [
   {
+    slug: "shard-or-add-read-replicas",
+    title: "Shard or Add Read Replicas? Walking Through a Real Architecture Decision",
+    description:
+      "A practical walkthrough of sharding vs read replicas for an API choking at 15k QPS. See the full decision map: options, trade-offs, chosen path, and follow-up tasks.",
+    excerpt:
+      "Your API is choking at 15k QPS, and the team is split between database sharding and adding read replicas. Here is how to map the options, trade-offs, chosen path, and execution tasks.",
+    publishedAt: "2026-12-02",
+    readingMinutes: 8,
+    keywords: [
+      "sharding vs read replicas",
+      "database sharding",
+      "read replicas",
+      "PostgreSQL scaling",
+      "architecture decision",
+      "15k QPS",
+      "decision map",
+      "connection pooling",
+      "PgBouncer",
+      "Echo AI workspace",
+    ],
+    image: "/blog/how-to-turn-messy-problem-into-visual-map.jpg",
+    imageAlt:
+      "A visual architecture decision map comparing Read Replicas and Connection Pooling against Database Sharding for a 15k QPS API bottleneck, with a chosen path and follow-up tasks.",
+    sections: [
+      {
+        heading: "The 15k QPS dilemma: why this argument stalls in Slack",
+        paragraphs: [
+          "On our [use cases](/use-cases) page, the architecture tab starts with a single prompt: \"Our API chokes at 15k QPS. Shard or add read replicas?\"",
+          "Every growing backend team hits a version of this moment. Latency spikes during peak traffic, primary database CPU pins near 90%, and two reasonable engineers propose opposite fixes. One engineer wants to shard the database now so you never hit a ceiling again. Another wants to put PgBouncer and two read replicas in front of the primary and ship the relief by Friday.",
+          "In a Slack thread or a long doc, both arguments sound convincing because the constraints are mixed together. Nobody has separated what the workload actually is from what each topology costs. To make a clean call—and keep a record you will not have to re-argue next quarter—you need the full decision map: the problem, the options, the trade-offs, the chosen path, and the tasks that follow.",
+        ],
+      },
+      {
+        heading: "Step 1: Frame the problem and surface the missing constraints",
+        paragraphs: [
+          "Before comparing sharding vs read replicas, the map has to isolate what \"choking at 15k QPS\" actually means. Fifteen thousand queries per second is not one workload. An API serving 13,000 reads and 2,000 writes has a completely different bottleneck from an ingestion pipeline pushing 15,000 writes per second.",
+          "When you drop the raw dilemma into Echo—the same workflow shown in our [step-by-step visual mapping guide](/blog/how-to-turn-messy-problem-into-visual-map-ai-step-by-step)—the first layer of the map separates the operational symptom from the diagnostic questions that decide the architecture:",
+          "Problem node: API latency spikes and primary database CPU saturation at 15k QPS.",
+          "Question 1: What is the read-to-write ratio, and how much CPU is spent on connection overhead versus query execution?",
+          "Question 2: Which endpoints can tolerate 50 to 200 milliseconds of replication lag, and which require strict read-after-write consistency?",
+          "Question 3: What is our delivery window—do we need relief this week for an upcoming traffic event, or do we have a quarter for a schema and routing migration?",
+          "Putting these questions on the canvas immediately stops the team from debating topologies in the abstract. If 85% of your 15k QPS is read traffic and connection churn, you do not have a sharding emergency—you have a read-scaling and pooling problem.",
+        ],
+      },
+      {
+        heading: "Step 2: Put the options and trade-offs side by side",
+        paragraphs: [
+          "With the constraints visible, the map branches into the competing options. Each option sits next to its concrete upside and its operational cost so the team can compare them on the same criteria.",
+          "Option A: Add read replicas with connection pooling. You place a connection pooler like PgBouncer (or a managed proxy) in front of the primary to stop idle connections from exhausting memory, provision two read replicas, and route read-only queries to the replica pool. Upside: ships in days, requires no shard key, and preserves cross-table joins and single-node ACID transactions. Trade-off: writes still land on one primary, replication lag can cause stale reads right after a user updates a record, and you will eventually outgrow a single primary if write volume or storage explodes.",
+          "Option B: Shard the database horizontally. You partition tables across multiple database nodes using a shard key such as tenant ID or user ID, either at the application layer or with a distributed layer like Citus or Vitess. Upside: scales both write throughput and storage linearly, isolates noisy-neighbor tenants, and keeps each shard's hot indexes in RAM. Trade-off: high engineering and operational cost. Choosing the wrong shard key is painful to undo, cross-shard joins and distributed transactions add latency or break, and every schema migration and backup now spans multiple clusters.",
+          "Option C: Query and cache triage first. A useful decision map also captures the cheap baseline check: indexing the top slow queries and caching hot, immutable reads in Redis or at the edge. Even if you still add replicas, eliminating three unindexed sequential scans can cut CPU in half before you provision new hardware.",
+        ],
+      },
+      {
+        heading: "Step 3: Record the chosen path and the trigger to revisit",
+        paragraphs: [
+          "In our 15k QPS scenario, telemetry shows an 85% read / 15% write split, heavy connection churn from serverless or autoscaling API workers, and an upcoming launch deadline in two weeks.",
+          "On the map, the Decision node locks in the chosen path: Adopt Option A (Connection Pooling + Two Read Replicas) now, pair it with top-query indexing, and defer horizontal sharding.",
+          "Just as important as the decision itself is recording the exit condition right beside it. You attach a clear threshold to the deferred sharding branch: revisit sharding only when sustained primary write CPU exceeds 70% after read offloading, or when the active dataset outgrows single-node storage and maintenance windows.",
+          "That single line on the canvas is what prevents architecture amnesia. Three months later, when a new engineer joins and asks why the team did not shard at 15k QPS, the rejected option, the trade-offs, and the exact threshold to revisit are already documented in one place.",
+        ],
+      },
+      {
+        heading: "Step 4: Break the chosen path into concrete tasks",
+        paragraphs: [
+          "An architecture decision that ends at a diagram is still unfinished. The final column of the map turns the chosen option into sequenced tasks your team can drop straight into a sprint:",
+          "Task 1: Profile the top 10 queries by total execution time on the primary and add missing indexes before changing topology.",
+          "Task 2: Audit API endpoints to separate strict read-after-write flows (checkout, auth, profile edits) from lag-tolerant reads (feeds, search, analytics).",
+          "Task 3: Deploy PgBouncer in transaction pooling mode to cap active primary connections and eliminate connection-storm CPU spikes.",
+          "Task 4: Provision two read replicas and wire the application's read pool to route lag-tolerant GET requests to replicas.",
+          "Task 5: Add replication lag monitoring with an automatic fallback to the primary if replica lag crosses 250 milliseconds.",
+          "Task 6: Set an infrastructure alert on primary write CPU and disk growth so the team gets an objective signal if sharding becomes necessary later.",
+        ],
+      },
+      {
+        heading: "Step 5: Edit the map live as new facts arrive",
+        paragraphs: [
+          "Architecture decisions rarely stay static through a review. Maybe during the design review, your staff engineer points out that one reporting endpoint runs heavy multi-minute aggregations that will blow up replica lag for everyone else. On Echo's canvas, you drag that endpoint into its own isolated analytics replica branch or add a caching task—and because the map is the conversational memory, your next prompt to Echo automatically accounts for that edit.",
+          "Teammates can join the same workspace with live cursors and voice to challenge assumptions in real time, rather than leaving asynchronous comments on a stale screenshot. When the meeting ends, the map stays saved as the team's living decision record.",
+          "If you want to walk through this exact 15k QPS scenario—or paste your own messy infrastructure bottleneck—open the [interactive Echo demo](/demo) or explore more patterns on our [use cases](/use-cases) page.",
+        ],
+      },
+    ],
+    faqs: [
+      {
+        question: "When should I choose read replicas over database sharding?",
+        answer:
+          "Choose read replicas when your workload is read-heavy, your primary database is bottlenecked by SELECT queries or connection overhead, and you need relief in days rather than quarters. Read replicas preserve single-node joins and transactions while offloading read traffic.",
+      },
+      {
+        question: "When is database sharding actually necessary?",
+        answer:
+          "Sharding becomes necessary when write throughput saturates a single primary even after read offloading and query tuning, when your dataset outgrows single-node storage or backup windows, or when you need strict tenant isolation for noisy-neighbor workloads.",
+      },
+      {
+        question: "How does connection pooling help at 15k QPS?",
+        answer:
+          "At high QPS, especially with autoscaling containers or serverless functions, opening and holding thousands of idle database connections consumes significant RAM and CPU. A pooler like PgBouncer multiplexes thousands of client connections onto a small pool of active server connections.",
+      },
+      {
+        question: "What is the biggest risk when adding read replicas?",
+        answer:
+          "Replication lag. Because replicas apply changes asynchronously, a user who writes data and immediately reads it back from a replica may see stale state. You mitigate this by routing strict read-after-write queries to the primary and monitoring replica lag.",
+      },
+      {
+        question: "How does Echo help teams make architecture decisions?",
+        answer:
+          "Echo turns messy notes or spoken design discussions into a structured decision map with problems, questions, competing options, trade-offs, a chosen path, and follow-up tasks. Teams can edit the map live together and keep it as a persistent record of why an option was chosen or deferred.",
+      },
+    ],
+  },
+  {
     slug: "chatgpt-canvas-vs-miro-ai-vs-echo",
     title: "ChatGPT Canvas vs Miro AI vs Echo: Which Turns Text into a Mind Map?",
     description:

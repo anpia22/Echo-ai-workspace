@@ -56,6 +56,14 @@ export const PUBLIC_PAGES = [
     priority: 0.7,
   },
   {
+    path: "/blog/shard-or-add-read-replicas",
+    title: "Shard or Add Read Replicas? Walking Through a Real Architecture Decision",
+    description:
+      "A practical walkthrough of sharding vs read replicas for an API choking at 15k QPS. See the full decision map: options, trade-offs, chosen path, and follow-up tasks.",
+    changeFrequency: "monthly" as const,
+    priority: 0.8,
+  },
+  {
     path: "/blog/how-to-turn-messy-problem-into-visual-map-ai-step-by-step",
     title: "How to Turn a Messy Problem into a Visual Map with AI (Step by Step)",
     description:

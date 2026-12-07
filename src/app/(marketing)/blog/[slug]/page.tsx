@@ -44,6 +44,12 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
 }
 
 const RELATED: Record<string, { href: string; label: string }[]> = {
+  "shard-or-add-read-replicas": [
+    { href: "/use-cases", label: "Explore Echo use cases" },
+    { href: "/blog/how-to-turn-messy-problem-into-visual-map-ai-step-by-step", label: "Step-by-step visual mapping guide" },
+    { href: "/demo", label: "Interactive Echo demo" },
+    { href: "/how-it-works", label: "How Echo works" },
+  ],
   "chatgpt-canvas-vs-miro-ai-vs-echo": [
     { href: "/blog/how-to-turn-messy-problem-into-visual-map-ai-step-by-step", label: "Step-by-step visual mapping guide" },
     { href: "/demo", label: "Interactive Echo demo" },
